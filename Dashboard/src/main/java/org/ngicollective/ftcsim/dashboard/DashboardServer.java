@@ -5,6 +5,7 @@ import org.java_websocket.handshake.ClientHandshake;
 import org.java_websocket.server.WebSocketServer;
 import org.ngicollective.ftcsim.dashboard.protocol.CameraStreamInfo;
 import org.ngicollective.ftcsim.dashboard.protocol.Envelope;
+import org.ngicollective.ftcsim.sim.SimConfigFiles;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -28,6 +29,10 @@ import java.util.concurrent.TimeUnit;
  * layout/save    {name, layout}                     -&gt; layout/list, broadcast to every client
  * layout/load    {name}                             -&gt; layout/data   {name, layout}
  * layout/delete  {name}                             -&gt; layout/list, broadcast to every client
+ * config/list    {}                                 -&gt; config/list   {configs:[...], directory}
+ * config/load    {name}                             -&gt; config/data   {name, config}
+ * config/save    {name, config}                     -&gt; config/saved {name, path}, then config/list
+ *                                                      broadcast; refused unless it loads
  * sim/time       {multiplier, paused}               -&gt; sim/status, broadcast on change
  * sim/step       {ticks}                            (advances a paused simulation)
  * sim/pose       {x, y, headingDegrees}             (next sim/pose reflects it)
@@ -83,8 +88,15 @@ public class DashboardServer extends WebSocketServer {
      */
     public DashboardServer(DashboardBackend backend, LayoutStore layouts, String host, int port,
             CameraStreamInfo cameraStream) {
+        this(backend, layouts, new RobotConfigStore(SimConfigFiles.directory()), host, port,
+                cameraStream);
+    }
+
+    /** The same, with the robot descriptions the config builder edits kept where it is told. */
+    public DashboardServer(DashboardBackend backend, LayoutStore layouts,
+            RobotConfigStore robotConfigs, String host, int port, CameraStreamInfo cameraStream) {
         super(new InetSocketAddress(resolve(host), port));
-        this.protocol = new DashboardProtocol(backend, layouts, cameraStream);
+        this.protocol = new DashboardProtocol(backend, layouts, robotConfigs, cameraStream);
         setReuseAddr(true);
 
         protocol.subscribe(this::broadcast);

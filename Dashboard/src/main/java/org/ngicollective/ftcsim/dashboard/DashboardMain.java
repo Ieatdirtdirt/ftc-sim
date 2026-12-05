@@ -3,6 +3,7 @@ package org.ngicollective.ftcsim.dashboard;
 import org.ngicollective.ftcsim.camerastream.MjpegServer;
 import org.ngicollective.ftcsim.dashboard.protocol.CameraStreamInfo;
 import org.ngicollective.ftcsim.hardware.SimulatedRobot;
+import org.ngicollective.ftcsim.sim.SimConfigFiles;
 
 import java.io.IOException;
 import java.nio.file.Paths;
@@ -83,6 +84,9 @@ public final class DashboardMain {
         int port = Integer.parseInt(argument(args, "--port", String.valueOf(DEFAULT_PORT)));
         LayoutStore layouts =
                 new LayoutStore(Paths.get(argument(args, "--layouts", DEFAULT_LAYOUT_DIRECTORY)));
+        // The same directory SimConfigFiles reads robots from, so a robot saved in the builder is
+        // the one the next INIT drives.
+        RobotConfigStore robotConfigs = new RobotConfigStore(SimConfigFiles.directory());
         String robotName = argument(args, "--robot", null);
         String scenarioName = argument(args, "--scenario", null);
 
@@ -101,6 +105,7 @@ public final class DashboardMain {
         System.out.println("[dashboard] robot: " + robot.name()
                 + " (" + robots.size() + " configuration(s) found)");
         System.out.println("[dashboard] layouts: " + layouts.directory());
+        System.out.println("[dashboard] robot configs: " + robotConfigs.directory());
         System.out.println("[dashboard] OpModes: " + opModes.size());
         for (OpModeEntry entry : opModes) {
             System.out.println("[dashboard]   " + entry.info.name + "  (" + entry.info.flavor + ")");
@@ -144,8 +149,8 @@ public final class DashboardMain {
         // its own. Without it, the socket takes the port itself, which is what a script expects.
         Function<String, byte[]> ui = DashboardFront.classpathUi(DashboardMain.class.getClassLoader());
         DashboardServer server = ui == null
-                ? new DashboardServer(backend, layouts, host, port, cameraStream)
-                : new DashboardServer(backend, layouts, LOOPBACK, 0, cameraStream);
+                ? new DashboardServer(backend, layouts, robotConfigs, host, port, cameraStream)
+                : new DashboardServer(backend, layouts, robotConfigs, LOOPBACK, 0, cameraStream);
         final MjpegServer cameraToClose = camera;
         final DashboardFront[] front = new DashboardFront[1];
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {

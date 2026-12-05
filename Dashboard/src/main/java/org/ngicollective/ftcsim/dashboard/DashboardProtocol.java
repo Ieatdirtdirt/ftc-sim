@@ -18,6 +18,8 @@ import org.ngicollective.ftcsim.dashboard.protocol.ScorePayload;
 import org.ngicollective.ftcsim.dashboard.protocol.SimConfigPayload;
 import org.ngicollective.ftcsim.dashboard.protocol.SimStatus;
 
+import org.ngicollective.ftcsim.sim.SimConfigFiles;
+
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -57,12 +59,19 @@ final class DashboardProtocol {
     private final Gson gson = new GsonBuilder().serializeNulls().create();
     private final DashboardBackend backend;
     private final LayoutStore layouts;
+    private final RobotConfigStore robotConfigs;
     private final CameraStreamInfo cameraStream;
 
     DashboardProtocol(DashboardBackend backend, LayoutStore layouts,
             CameraStreamInfo cameraStream) {
+        this(backend, layouts, new RobotConfigStore(SimConfigFiles.directory()), cameraStream);
+    }
+
+    DashboardProtocol(DashboardBackend backend, LayoutStore layouts,
+            RobotConfigStore robotConfigs, CameraStreamInfo cameraStream) {
         this.backend = backend;
         this.layouts = layouts;
+        this.robotConfigs = robotConfigs;
         this.cameraStream = cameraStream;
     }
 
@@ -256,6 +265,29 @@ final class DashboardProtocol {
                 layouts.delete(requireString(payload, "name"));
                 replies.broadcast(layoutListEnvelope());
                 break;
+            case "config/list":
+                replies.reply(configListEnvelope());
+                break;
+            case "config/load": {
+                String name = requireString(payload, "name");
+                JsonObject loaded = new JsonObject();
+                loaded.addProperty("name", name);
+                loaded.add("config", robotConfigs.read(name));
+                replies.reply(new Envelope("config", "data", loaded));
+                break;
+            }
+            case "config/save": {
+                // Validated by the store before anything on disk changes; a refusal comes back as
+                // config/error with the loader's message, which names the field at fault.
+                String name = requireString(payload, "name");
+                Path file = robotConfigs.save(name, payload.get("config"));
+                JsonObject saved = new JsonObject();
+                saved.addProperty("name", name);
+                saved.addProperty("path", file.toString());
+                replies.reply(new Envelope("config", "saved", saved));
+                replies.broadcast(configListEnvelope());
+                break;
+            }
             case "sim/time": {
                 // Either field may be omitted, so a client that only moves the speed slider does
                 // not have to know whether someone else just paused.
@@ -327,6 +359,13 @@ final class DashboardProtocol {
         JsonObject payload = new JsonObject();
         payload.add("opModes", gson.toJsonTree(backend.listOpModes()));
         return new Envelope("opmode", "list", payload);
+    }
+
+    Envelope configListEnvelope() {
+        JsonObject payload = new JsonObject();
+        payload.add("configs", gson.toJsonTree(robotConfigs.list()));
+        payload.addProperty("directory", robotConfigs.directory().toString());
+        return new Envelope("config", "list", payload);
     }
 
     Envelope layoutListEnvelope() {

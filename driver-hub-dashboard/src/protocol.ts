@@ -16,6 +16,7 @@ export type Namespace =
   | 'gamepad'
   | 'device'
   | 'layout'
+  | 'config'
   | 'sim'
   | 'camera';
 
@@ -97,6 +98,43 @@ export function parseSavedLayout(payload: unknown): { name: string; path: string
     return null;
   }
   return { name: message.name, path: message.path };
+}
+
+/**
+ * The robot descriptions the server has on disk, for the config builder: the names it can load and
+ * the directory they live in. Checked like the layout list, for the same reason: it is a listing
+ * of files someone can put on disk by hand.
+ */
+export function parseConfigList(
+  payload: unknown,
+): { configs: string[]; directory: string } | null {
+  const message = fields(payload);
+  if (!message || !Array.isArray(message.configs) || typeof message.directory !== 'string') {
+    return null;
+  }
+  return {
+    configs: message.configs.filter((name): name is string => typeof name === 'string'),
+    directory: message.directory,
+  };
+}
+
+/** A robot description as read off disk, by the name it was asked for under. */
+export interface ConfigRecord {
+  name: string;
+  config: Record<string, unknown>;
+}
+
+export function parseConfigRecord(payload: unknown): ConfigRecord | null {
+  const message = fields(payload);
+  const config = message ? fields(message.config) : null;
+  if (!message || typeof message.name !== 'string' || config === null || Array.isArray(config)) {
+    return null;
+  }
+  return { name: message.name, config };
+}
+
+export function parseSavedConfig(payload: unknown): { name: string; path: string } | null {
+  return parseSavedLayout(payload);
 }
 
 export interface OpModeInfo {

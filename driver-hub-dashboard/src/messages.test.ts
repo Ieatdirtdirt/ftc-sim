@@ -58,6 +58,10 @@ function recorder() {
     setSimScenarios: record('setSimScenarios'),
     setCameraMount: record('setCameraMount'),
     setSavedCameraMount: record('setSavedCameraMount'),
+    setRobotConfigs: record('setRobotConfigs'),
+    setLoadedRobotConfig: record('setLoadedRobotConfig'),
+    setSavedRobotConfig: record('setSavedRobotConfig'),
+    setRobotConfigError: record('setRobotConfigError'),
     pose: { publish: record('publish'), commit: record('commit') },
     bodies: record('bodies'),
   };
@@ -178,6 +182,20 @@ describe('applyMessage', () => {
     expect(calls.setStatus).toEqual([opModeStatusFrame.payload]);
     expect(calls.commit).toEqual([simPoseFrame.payload]);
     expect(calls.publish).toEqual([simPoseFrame.payload]);
+  });
+
+  it('routes config frames to the builder, and config errors to the builder rather than the strip', () => {
+    const { calls, sinks } = recorder();
+    applyMessage(frame('config', 'list', { configs: ['example', 7], directory: '/r' }), sinks);
+    applyMessage(frame('config', 'data', { name: 'example', config: { version: 1 } }), sinks);
+    applyMessage(frame('config', 'data', { name: 'example', config: 'nope' }), sinks);
+    applyMessage(frame('config', 'saved', { name: 'example', path: '/r/example.json' }), sinks);
+    applyMessage(frame('config', 'error', { message: 'motors declares no motors' }), sinks);
+    expect(calls.setRobotConfigs).toEqual([{ configs: ['example'], directory: '/r' }]);
+    expect(calls.setLoadedRobotConfig).toEqual([{ name: 'example', config: { version: 1 } }]);
+    expect(calls.setSavedRobotConfig).toEqual([{ name: 'example', path: '/r/example.json' }]);
+    expect(calls.setRobotConfigError).toEqual(['motors declares no motors']);
+    expect(calls.setError).toBeUndefined();
   });
 
   it('validates layout frames, which come off disk, and skips the bad ones', () => {
