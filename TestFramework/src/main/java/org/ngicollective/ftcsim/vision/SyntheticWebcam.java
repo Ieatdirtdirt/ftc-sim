@@ -86,6 +86,11 @@ public class SyntheticWebcam extends OpenCvCameraBase implements OpenCvWebcam {
 
     @Override
     public void closeCameraDevice() {
+        // What OpenCvWebcamImpl does first, and the only thing that takes LiveView's viewport back
+        // out of its container. Skipping it leaves the container occupied for the life of the
+        // process, and the next portal to open fails with "Viewport container specified by user
+        // is not empty!" - a vision OpMode could run once per JVM.
+        cleanupForClosingCamera();
         stopStreaming();
         open = false;
     }
@@ -156,6 +161,9 @@ public class SyntheticWebcam extends OpenCvCameraBase implements OpenCvWebcam {
         streaming = false;
         name.state().setStreaming(false);
         name.setFrameListener(null);
+        // The counterpart of prepareForStartStreaming: stops any pipeline recording and
+        // deactivates the viewport, as the real webcam does when its stream ends.
+        cleanupForEndStreaming();
     }
 
     /** Renders one frame and hands it to the pipeline, exactly as a camera callback would. */

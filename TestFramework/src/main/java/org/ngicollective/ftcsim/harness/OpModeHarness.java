@@ -39,6 +39,36 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public abstract class OpModeHarness {
 
+    /**
+     * Told when any harnessed OpMode has finished, after it has stopped running.
+     *
+     * <p>The SDK's {@code OpModeManagerImpl} calls {@code onOpModePostStop} on its registered
+     * listeners at this point, and {@code VisionPortal} and EasyOpenCV both depend on it: it is how
+     * a portal the OpMode never closed gets its camera closed and its LiveView released. A harness
+     * has no manager, so whatever stands in for one (see {@code PlainJvmVision}) listens here.</p>
+     */
+    public interface StopListener {
+        void onOpModeStopped(OpMode opMode);
+    }
+
+    private static final List<StopListener> STOP_LISTENERS = new CopyOnWriteArrayList<>();
+
+    /** Registers a listener for every harness in the process; see {@link StopListener}. */
+    public static void addStopListener(StopListener listener) {
+        STOP_LISTENERS.add(listener);
+    }
+
+    public static void removeStopListener(StopListener listener) {
+        STOP_LISTENERS.remove(listener);
+    }
+
+    /** Tells the stop listeners this harness's OpMode has finished. */
+    protected void notifyStopped() {
+        for (StopListener listener : STOP_LISTENERS) {
+            listener.onOpModeStopped(opMode);
+        }
+    }
+
     /** Frames kept for inspection; an init loop that spins on telemetry.update() can produce many. */
     public static final int DEFAULT_TELEMETRY_HISTORY = 1000;
 
