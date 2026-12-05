@@ -86,6 +86,14 @@ public class DashboardServer extends WebSocketServer {
         super(new InetSocketAddress(resolve(host), port));
         this.protocol = new DashboardProtocol(backend, layouts, cameraStream);
         setReuseAddr(true);
+        // Java-WebSocket leaves Nagle's algorithm on by default. The socket carries a small frame
+        // every 20 ms each way, and Nagle holds a write back until the last one is acknowledged,
+        // which a client delaying its ACKs does not do for up to 40 ms. Once a browser is also
+        // sending (its gamepad stream), poses arrived in pairs every 40 ms instead of one every
+        // 20: half the field view's frame rate and a tick of input lag, for no traffic saved.
+        // Safe here: the bind is a concrete address, never the dual-stack wildcard whose accepted
+        // sockets reject this option on macOS (see the constructor above).
+        setTcpNoDelay(true);
 
         protocol.subscribe(this::broadcast);
     }

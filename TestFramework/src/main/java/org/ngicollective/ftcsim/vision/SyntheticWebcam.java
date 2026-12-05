@@ -163,7 +163,7 @@ public class SyntheticWebcam extends OpenCvCameraBase implements OpenCvWebcam {
         if (!streaming) {
             return;
         }
-        name.frameSource().render(frame);
+        name.renderFrame(frame);
         // The frame's bytes are already in the RGBA order Mat expects, so this is a copy and
         // nothing more; the processors need RGBA because they convert with COLOR_RGBA2GRAY and
         // COLOR_RGBA2RGB, both of which reject three-channel input.
