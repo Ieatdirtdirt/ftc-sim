@@ -2,6 +2,7 @@ package org.ngicollective.ftcsim.dashboard;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 
@@ -57,10 +58,22 @@ final class DashboardProtocol {
     // clean run has no failure). Dropping them would make "absent" and "null" indistinguishable to
     // the browser.
     private final Gson gson = new GsonBuilder().serializeNulls().create();
-    private final DashboardBackend backend;
     private final LayoutStore layouts;
     private final RobotConfigStore robotConfigs;
-    private final CameraStreamInfo cameraStream;
+
+    /**
+     * The session being served. Replaced exactly once, and only for a dashboard that started with
+     * no robot config: see {@link DashboardSetup}. Volatile because the socket reads it from its
+     * own threads while a save on another switches it.
+     */
+    private volatile DashboardBackend backend;
+    private volatile CameraStreamInfo cameraStream;
+
+    /** Non-null while the session is waiting for a robot config; null once there is a robot. */
+    private DashboardSetup setup;
+
+    /** Where {@link #subscribe} pointed the backend's pushes, so a new backend can follow. */
+    private Consumer<Envelope> broadcasts;
 
     DashboardProtocol(DashboardBackend backend, LayoutStore layouts,
             CameraStreamInfo cameraStream) {
@@ -69,9 +82,19 @@ final class DashboardProtocol {
 
     DashboardProtocol(DashboardBackend backend, LayoutStore layouts,
             RobotConfigStore robotConfigs, CameraStreamInfo cameraStream) {
+        this(backend, layouts, robotConfigs, null, cameraStream);
+    }
+
+    /**
+     * @param setup non-null for a session started with no robot config, whose {@code backend} is
+     *     the robotless {@link SetupDashboardBackend} until a save makes the config present
+     */
+    DashboardProtocol(DashboardBackend backend, LayoutStore layouts,
+            RobotConfigStore robotConfigs, DashboardSetup setup, CameraStreamInfo cameraStream) {
         this.backend = backend;
         this.layouts = layouts;
         this.robotConfigs = robotConfigs;
+        this.setup = setup;
         this.cameraStream = cameraStream;
     }
 
@@ -98,6 +121,13 @@ final class DashboardProtocol {
      * each stream is checkable without a client to receive it.</p>
      */
     void subscribe(Consumer<Envelope> broadcasts) {
+        synchronized (this) {
+            this.broadcasts = broadcasts;
+        }
+        subscribe(backend, broadcasts);
+    }
+
+    private void subscribe(DashboardBackend backend, Consumer<Envelope> broadcasts) {
         backend.subscribeStatus(status -> broadcasts.accept(envelope("opmode", "status", status)));
         backend.subscribeTelemetry(
                 frame -> broadcasts.accept(envelope("telemetry", "frame", frame)));
@@ -285,7 +315,10 @@ final class DashboardProtocol {
                 saved.addProperty("name", name);
                 saved.addProperty("path", file.toString());
                 replies.reply(new Envelope("config", "saved", saved));
-                replies.broadcast(configListEnvelope());
+                // A dashboard waiting for its robot config starts the simulation the moment one
+                // is saved, before the list goes out: the list is what tells every browser the
+                // wait is over, so it must not say so before the session exists.
+                startIfConfigured(replies);
                 break;
             }
             case "sim/time": {
@@ -361,11 +394,78 @@ final class DashboardProtocol {
         return new Envelope("opmode", "list", payload);
     }
 
+    /**
+     * The robot configs on disk, and whether the session is still waiting for one.
+     *
+     * <p>{@code setup} is null for a session with a robot. For one started without a robot config
+     * it is {@code {name, problem}}: the file the simulator needs and why it cannot use what is
+     * there, which is what sends a browser to the builder. Present-and-null rather than omitted,
+     * like every other nullable field on this socket.</p>
+     */
     Envelope configListEnvelope() {
         JsonObject payload = new JsonObject();
         payload.add("configs", gson.toJsonTree(robotConfigs.list()));
         payload.addProperty("directory", robotConfigs.directory().toString());
+        DashboardSetup waiting;
+        synchronized (this) {
+            waiting = setup;
+        }
+        if (waiting == null) {
+            payload.add("setup", JsonNull.INSTANCE);
+        } else {
+            JsonObject required = new JsonObject();
+            required.addProperty("name", waiting.name());
+            required.addProperty("problem", waiting.robot.check().problem());
+            payload.add("setup", required);
+        }
         return new Envelope("config", "list", payload);
+    }
+
+    /**
+     * Ends the wait for a robot config if the one the simulator needs is now there and loads.
+     *
+     * <p>Builds the real session, carries the operator's alliance and clock speed across from the
+     * robotless one (the browser pushed them on connect and will not push them again), points the
+     * pushes at it, and sends every browser the list, which now says there is no wait, followed by
+     * the greeting a fresh browser would get. So every page already open switches to the
+     * simulation without a reload.</p>
+     *
+     * <p>A save under some other name leaves the wait as it is, and the list says which file is
+     * still needed. A robot that loads but will not build is answered as a {@code config/error};
+     * the file stays saved and the session stays waiting.</p>
+     */
+    private void startIfConfigured(Replies replies) {
+        List<Envelope> started = null;
+        synchronized (this) {
+            if (setup != null && setup.robot.exists()) {
+                DashboardSession session;
+                try {
+                    session = setup.starter.start();
+                } catch (Exception failed) {
+                    replies.broadcast(configListEnvelope());
+                    replies.reply(Envelope.error("config", "saved, but the simulation could not "
+                            + "start: " + failed));
+                    return;
+                }
+                SimStatus preferences = backend.simStatus();
+                session.backend.setAlliance(preferences.alliance);
+                session.backend.setSimTime(preferences.multiplier, preferences.paused);
+                backend.close();
+                backend = session.backend;
+                cameraStream = session.cameraStream;
+                setup = null;
+                if (broadcasts != null) {
+                    subscribe(backend, broadcasts);
+                }
+                started = greeting();
+            }
+        }
+        replies.broadcast(configListEnvelope());
+        if (started != null) {
+            for (Envelope envelope : started) {
+                replies.broadcast(envelope);
+            }
+        }
     }
 
     Envelope layoutListEnvelope() {

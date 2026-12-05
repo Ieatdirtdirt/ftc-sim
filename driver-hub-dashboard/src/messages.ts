@@ -23,6 +23,7 @@ import {
   type CameraMountPayload,
   type CameraStreamInfo,
   type ConfigRecord,
+  type RobotConfigList,
   type DeviceState,
   type Envelope,
   type LayoutRecord,
@@ -70,7 +71,7 @@ export interface MessageSinks {
   setSavedLayout: (saved: { name: string; path: string }) => void;
   setSimConfig: (config: SimConfig) => void;
   /** The robot descriptions on the server's disk, for the config builder's picker. */
-  setRobotConfigs: (list: { configs: string[]; directory: string }) => void;
+  setRobotConfigs: (list: RobotConfigList) => void;
   /** One robot description, answering this browser's {@code config/load}. */
   setLoadedRobotConfig: (record: ConfigRecord) => void;
   /** Where the last {@code config/save} landed. */

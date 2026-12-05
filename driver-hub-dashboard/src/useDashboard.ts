@@ -15,6 +15,7 @@ import {
   type CameraMountPayload,
   type CameraStreamInfo,
   type ConfigRecord,
+  type RobotConfigList,
   type DeviceState,
   type GamepadState,
   type LayoutRecord,
@@ -130,7 +131,7 @@ export interface Dashboard {
    * The robot descriptions the server has in {@code robot-config/}, and that directory, or null
    * before the first {@code config/list}. Asked for on connect, like the layouts.
    */
-  robotConfigs: { configs: string[]; directory: string } | null;
+  robotConfigs: RobotConfigList | null;
   /** The last description this browser asked for with {@link loadRobotConfig}. */
   loadedRobotConfig: ConfigRecord | null;
   /** Where the last save landed. */
@@ -209,10 +210,7 @@ export function useDashboard(url?: string): Dashboard {
   const [simStatus, setSimStatus] = useState<SimStatus>(DEFAULT_SIM_STATUS);
   const [simScore, setSimScore] = useState<SimScore | null>(null);
   const [simScenarios, setSimScenarios] = useState<SimScenarios | null>(null);
-  const [robotConfigs, setRobotConfigs] = useState<{
-    configs: string[];
-    directory: string;
-  } | null>(null);
+  const [robotConfigs, setRobotConfigs] = useState<RobotConfigList | null>(null);
   const [loadedRobotConfig, setLoadedRobotConfig] = useState<ConfigRecord | null>(null);
   const [savedRobotConfig, setSavedRobotConfig] = useState<{ name: string; path: string } | null>(
     null,

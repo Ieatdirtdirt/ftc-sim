@@ -158,4 +158,30 @@ describe('the config builder', () => {
     // The address follows the file that now exists, so a reload reopens it.
     expect(p.onOpen).toHaveBeenCalledWith('practice bot');
   });
+
+  it('offers a new robot under the name a waiting server needs, and says why it is here', () => {
+    const setup = { name: 'example', problem: 'no robot configuration at /t/robot-config/example.json' };
+    const p = props({ configs: { configs: [], directory: '/t/robot-config' }, setup });
+    show(p);
+    const file = host.querySelector<HTMLInputElement>('input[aria-label="file name"]')!;
+    expect(file.value).toBe('example');
+    expect(host.querySelector('[role="status"]')?.textContent).toContain(setup.problem);
+    expect(host.querySelector('[role="status"]')?.textContent).toContain('"example"');
+
+    click(buttonIn(host, 'save'));
+    expect(p.onSave).toHaveBeenCalledWith('example', expect.objectContaining({ version: 1 }));
+  });
+
+  it('does not overwrite a name someone typed, and says nothing once the server has a robot', () => {
+    const setup = { name: 'example', problem: 'gone' };
+    const p = props({ setup });
+    show(p);
+    const file = host.querySelector<HTMLInputElement>('input[aria-label="file name"]')!;
+    type(file, 'comp');
+    show({ ...p, setup: { ...setup } });
+    expect(file.value).toBe('comp');
+
+    show({ ...p, setup: null });
+    expect(host.querySelector('[role="status"]')).toBeNull();
+  });
 });

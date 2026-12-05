@@ -12,7 +12,7 @@ import {
 } from './protocol';
 import { CameraView } from './camera/CameraView';
 import { ConfigBuilder } from './config/ConfigBuilder';
-import { VIEWS, parseRoute, routePath, type Route } from './route';
+import { VIEWS, followSetup, parseRoute, routePath, type Route } from './route';
 import { View3D } from './scene/View3D';
 import { SIM_MULTIPLIERS, useSettings } from './settings';
 import {
@@ -60,6 +60,19 @@ export function App() {
     (configName: string | null) => navigate({ view: 'config', configName }),
     [navigate],
   );
+
+  // No robot config on the server: open on the builder, and leave it for the start screen once a
+  // save has given the server a robot. Replacing rather than pushing, so the back button does not
+  // walk into a page the server has since moved past. See followSetup.
+  const setup = dashboard.robotConfigs?.setup;
+  const lastSetup = useRef<typeof setup>(undefined);
+  const routeRef = useRef(route);
+  routeRef.current = route;
+  useEffect(() => {
+    const next = followSetup(routeRef.current, lastSetup.current, setup);
+    lastSetup.current = setup;
+    if (next) navigate(next, { replace: true });
+  }, [setup, navigate]);
 
   // A camera aimed by hand and not yet saved exists only in this session. Reloading the page to
   // see whether the stream looks better is exactly the reflex that would throw it away. An edited
@@ -260,6 +273,7 @@ export function App() {
           saved={dashboard.savedRobotConfig}
           error={dashboard.robotConfigError}
           configName={route.configName}
+          setup={setup ?? null}
           onOpen={openConfig}
           onLoad={dashboard.loadRobotConfig}
           onSave={dashboard.saveRobotConfig}
@@ -277,17 +291,18 @@ export function App() {
  * {@code popstate}, so back and forward land where they say they do. The query string is kept,
  * because {@code ?probe} lives there.</p>
  */
-export function useRoute(): [Route, (next: Route) => void] {
+export function useRoute(): [Route, (next: Route, options?: { replace?: boolean }) => void] {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname));
   useEffect(() => {
     const follow = () => setRoute(parseRoute(window.location.pathname));
     window.addEventListener('popstate', follow);
     return () => window.removeEventListener('popstate', follow);
   }, []);
-  const navigate = useCallback((next: Route) => {
+  const navigate = useCallback((next: Route, options?: { replace?: boolean }) => {
     const path = routePath(next);
     if (path !== window.location.pathname) {
-      window.history.pushState(null, '', path + window.location.search);
+      if (options?.replace) window.history.replaceState(null, '', path + window.location.search);
+      else window.history.pushState(null, '', path + window.location.search);
     }
     setRoute(next);
   }, []);

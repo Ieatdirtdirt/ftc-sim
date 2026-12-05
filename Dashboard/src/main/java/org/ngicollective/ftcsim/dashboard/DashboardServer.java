@@ -32,7 +32,11 @@ import java.util.concurrent.TimeUnit;
  * config/list    {}                                 -&gt; config/list   {configs:[...], directory}
  * config/load    {name}                             -&gt; config/data   {name, config}
  * config/save    {name, config}                     -&gt; config/saved {name, path}, then config/list
- *                                                      broadcast; refused unless it loads
+ *                                                      broadcast; refused unless it loads. In a
+ *                                                      session waiting for its robot config
+ *                                                      (config/list setup non-null), saving that
+ *                                                      config starts the simulation and the
+ *                                                      greeting is broadcast after the list
  * sim/time       {multiplier, paused}               -&gt; sim/status, broadcast on change
  * sim/step       {ticks}                            (advances a paused simulation)
  * sim/pose       {x, y, headingDegrees}             (next sim/pose reflects it)
@@ -95,8 +99,18 @@ public class DashboardServer extends WebSocketServer {
     /** The same, with the robot descriptions the config builder edits kept where it is told. */
     public DashboardServer(DashboardBackend backend, LayoutStore layouts,
             RobotConfigStore robotConfigs, String host, int port, CameraStreamInfo cameraStream) {
+        this(backend, layouts, robotConfigs, null, host, port, cameraStream);
+    }
+
+    /**
+     * The same, for a session that may still be waiting for its robot config: with a non-null
+     * {@code setup}, {@code backend} is the robotless one and a save in the builder starts the
+     * real session. See {@link DashboardSetup}.
+     */
+    DashboardServer(DashboardBackend backend, LayoutStore layouts, RobotConfigStore robotConfigs,
+            DashboardSetup setup, String host, int port, CameraStreamInfo cameraStream) {
         super(new InetSocketAddress(resolve(host), port));
-        this.protocol = new DashboardProtocol(backend, layouts, robotConfigs, cameraStream);
+        this.protocol = new DashboardProtocol(backend, layouts, robotConfigs, setup, cameraStream);
         setReuseAddr(true);
 
         protocol.subscribe(this::broadcast);

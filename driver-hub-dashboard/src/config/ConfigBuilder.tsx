@@ -21,7 +21,7 @@ import {
   type DeviceKind,
   type DeviceRow,
 } from './robotConfig';
-import type { ConfigRecord } from '../protocol';
+import type { ConfigRecord, ConfigSetup } from '../protocol';
 
 /**
  * The config builder: create a robot description, or open one from {@code robot-config/} and edit
@@ -46,6 +46,11 @@ export interface ConfigBuilderProps {
   error: string | null;
   /** The file the address bar names, or null for a new robot. */
   configName: string | null;
+  /**
+   * The robot config the server is waiting for before it can simulate anything, or null when it
+   * has a robot. While set, a new robot is offered under that name, and the page says why.
+   */
+  setup?: ConfigSetup | null;
   onOpen: (name: string | null) => void;
   onLoad: (name: string) => void;
   onSave: (name: string, config: unknown) => void;
@@ -60,6 +65,7 @@ export const ConfigBuilder = memo(function ConfigBuilder({
   saved,
   error,
   configName,
+  setup = null,
   onOpen,
   onLoad,
   onSave,
@@ -94,6 +100,15 @@ export const ConfigBuilder = memo(function ConfigBuilder({
     setFileName('');
     setBaseline(JSON.stringify(toDocument(fresh)));
   }, [configName]);
+
+  // A server waiting for its robot config only starts once that exact file is saved, so a new
+  // robot is offered under that name rather than a blank one. Never over a name someone typed.
+  const setupName = setup?.name ?? null;
+  useEffect(() => {
+    if (configName === null && setupName !== null) {
+      setFileName((typed) => (typed === '' ? setupName : typed));
+    }
+  }, [configName, setupName]);
 
   // Adopt a loaded file, but only the one the address bar asked for. Another browser's load reply
   // never arrives here (replies go to the asker), but a slow reply for a file this page has since
@@ -181,6 +196,12 @@ export const ConfigBuilder = memo(function ConfigBuilder({
         {!connected && <span style={{ color: '#888' }}>disconnected</span>}
       </div>
 
+      {setup && (
+        <div style={warnBar} role="status">
+          No robot to simulate yet: {setup.problem}
+          {'\n'}Save a robot as &quot;{setup.name}&quot; to start the simulation.
+        </div>
+      )}
       {error && <div style={errorBar}>{error}</div>}
       {!error && saved && !dirty && saved.name === fileName && (
         <div style={noteBar}>wrote {saved.path} — commit it</div>
@@ -507,6 +528,7 @@ const warnBar: React.CSSProperties = {
   color: '#e8e08a',
   padding: '6px 12px',
   fontSize: 12,
+  whiteSpace: 'pre-wrap',
 };
 
 const noteBar: React.CSSProperties = { color: '#7fbf7f', padding: '6px 12px', fontSize: 12 };
