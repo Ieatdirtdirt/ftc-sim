@@ -67,7 +67,7 @@ public class IterativeOpModeHarness extends OpModeHarness {
         try {
             opMode.stop();
         } finally {
-            notifyStopped();
+            finish();
         }
     }
 

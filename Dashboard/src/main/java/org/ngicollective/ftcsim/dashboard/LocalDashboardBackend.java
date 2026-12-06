@@ -977,12 +977,38 @@ public class LocalDashboardBackend implements DashboardBackend {
                 failure = describe(e);
             }
         } else {
-            ((IterativeOpModeHarness) harness).stop();
+            try {
+                ((IterativeOpModeHarness) harness).stop();
+            } catch (RuntimeException | Error e) {
+                failure = describe(e);
+            }
         }
-        harness = null;
-        running = null;
+        dropHarnessLocked();
         restLocked();
         setStatusLocked(new OpModeStatus(null, OpModeStatus.State.STOPPED, failure));
+    }
+
+    /**
+     * The one way a run's harness is let go, whichever path ended the run: STOP, a new INIT, a
+     * linear OpMode returning, or an OpMode throwing out of a tick.
+     *
+     * <p>It sends the post-stop notification the SDK's {@code OpModeManagerImpl} sends, which is
+     * what closes a VisionPortal the OpMode left open and frees its LiveView container. The harness
+     * sends it at most once, so a path that already did (an iterative {@code stop()}, a linear
+     * thread unwinding) is not notified twice.</p>
+     */
+    private void dropHarnessLocked() {
+        OpModeHarness ending = harness;
+        harness = null;
+        running = null;
+        if (ending == null) {
+            return;
+        }
+        try {
+            ending.finish();
+        } catch (RuntimeException | Error e) {
+            reportFault("post-stop notification", e);
+        }
     }
 
     private void setStatusLocked(OpModeStatus next) {
@@ -1481,8 +1507,7 @@ public class LocalDashboardBackend implements DashboardBackend {
      * thrown out of.
      */
     private void endRunLocked(String failure) {
-        harness = null;
-        running = null;
+        dropHarnessLocked();
         restLocked();
         setStatusLocked(new OpModeStatus(null, OpModeStatus.State.STOPPED, failure));
     }

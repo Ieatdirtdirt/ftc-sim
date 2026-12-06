@@ -5,6 +5,7 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.fail;
 
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
+import com.qualcomm.robotcore.eventloop.opmode.OpMode;
 
 import org.firstinspires.ftc.robotcore.external.hardware.camera.WebcamName;
 import org.firstinspires.ftc.teamcode.ConceptAprilTagEasy;
@@ -22,6 +23,7 @@ import org.ngicollective.ftcsim.dashboard.protocol.TelemetryFrame;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
@@ -92,6 +94,59 @@ public class VisionOpModeRerunTest {
 
         for (int run = 1; run <= 2; run++) {
             runOnce(run, name);
+        }
+    }
+
+    /**
+     * A run that ends because the OpMode threw, rather than because anyone pressed STOP, still
+     * releases its camera. The dashboard drops an iterative OpMode that throws out of
+     * {@code loop()} without calling its {@code stop()}, and it used to skip the post-stop
+     * notification with it, so the crashed run's portal kept its LiveView container and the next
+     * vision OpMode failed INIT until the JVM restarted.
+     */
+    @Test
+    public void aVisionOpModeRunsAfterAnIterativeVisionOpModeCrashes() throws Exception {
+        PlainJvmVision.start();
+        String crasher = CrashesInLoop.class.getName();
+        backend = new LocalDashboardBackend(new ExampleRobot(), Arrays.asList(
+                new OpModeEntry(new OpModeInfo("Crashes In Loop", "", "TeleOp", crasher),
+                        CrashesInLoop::new),
+                new OpModeEntry(new OpModeInfo("Concept: AprilTag Easy", "Concept", "TeleOp", NAME),
+                        ConceptAprilTagEasy::new)));
+        backend.subscribeTelemetry(telemetry::set);
+
+        for (int crash = 1; crash <= 2; crash++) {
+            backend.initOpMode(crasher);
+            assertNull("crash run " + crash + " failed during INIT", backend.status().failure);
+            backend.start();
+            pumpUntil(() -> backend.status().state == OpModeStatus.State.STOPPED,
+                    "crash run " + crash + ": the throw in loop() never ended the run");
+            String failure = backend.status().failure;
+            if (failure == null || !failure.contains(CrashesInLoop.MESSAGE)) {
+                fail("crash run " + crash + " should have stopped on its own throw, not: " + failure);
+            }
+            // Let the portal's close thread and the viewport removal it posts run.
+            pumpFor(300);
+        }
+
+        for (int run = 1; run <= 2; run++) {
+            runOnce(run);
+        }
+    }
+
+    /** Builds a portal it never closes in init(), then throws on the first loop(). */
+    public static class CrashesInLoop extends OpMode {
+        static final String MESSAGE = "boom from CrashesInLoop";
+
+        @Override
+        public void init() {
+            VisionPortal.easyCreateWithDefaults(hardwareMap.get(WebcamName.class, "Webcam 1"),
+                    AprilTagProcessor.easyCreateWithDefaults());
+        }
+
+        @Override
+        public void loop() {
+            throw new IllegalStateException(MESSAGE);
         }
     }
 
