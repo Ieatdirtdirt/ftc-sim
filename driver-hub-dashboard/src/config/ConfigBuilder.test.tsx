@@ -263,6 +263,32 @@ describe('the config builder', () => {
     expect(section('webcam').querySelector<HTMLInputElement>('input[aria-label="height m"]')!.value).toBe('');
   });
 
+  it('edits the chassis size, holds save back on a non-positive one, and reloads it', () => {
+    const p = props({ configName: 'example', loaded: { name: 'example', config: example } });
+    show(p);
+    const chassis = () => section('chassis');
+    const input = (label: string) => chassis().querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+    expect(input('width m').value).toBe('0.38');
+    type(input('length m'), '0');
+    expect(buttonIn(host, 'save').disabled).toBe(true);
+    expect(host.textContent).toContain('chassis: lengthMetres must be a positive number');
+    type(input('width m'), '0.4572');
+    type(input('length m'), '0.4572');
+    type(input('mass kg'), '12.5');
+    click(buttonIn(host, 'save'));
+    const written = (p.onSave as ReturnType<typeof vi.fn>).mock.calls[0][1];
+    expect(written.chassis).toEqual({
+      ...example.chassis,
+      widthMetres: 0.4572,
+      lengthMetres: 0.4572,
+      massKilograms: 12.5,
+    });
+
+    act(() => root.render(null));
+    show(props({ configName: 'example', loaded: { name: 'example', config: written } }));
+    expect(input('length m').value).toBe('0.4572');
+  });
+
   it('edits a sensor\'s mount, adds a distance sensor, and reloads them as saved', () => {
     const p = props({ configName: 'example', loaded: { name: 'example', config: example } });
     show(p);

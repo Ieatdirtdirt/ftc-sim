@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { activeChip, button, chip, controlLabel, numberInput, railHeading, smallSelect } from '../ui';
 import {
   CAMERA_MOUNT,
+  CHASSIS_SIZE,
   DISTANCE_MOUNT,
   MOTOR_ROLES,
   PINPOINT_PODS,
@@ -41,8 +42,8 @@ import type { ConfigRecord, ConfigSetup } from '../protocol';
  * robot and the next, and so are the singletons the file keeps as blocks of their own: the IMU,
  * the webcam and where it is mounted, and the goBILDA Pinpoint and its pods. A device's name is
  * what an OpMode asks {@code hardwareMap} for, so a misspelling here is the bug a driver hits at
- * INIT. Chassis dimensions and the drivetrain's physics are numbers measured once and edited in
- * the file. The page carries them through untouched, along with every other block it does not
+ * INIT. The chassis's size and mass are here too, since a new robot is a new box. The
+ * drivetrain's physics are numbers measured once and edited in the file. The page carries them through untouched, along with every other block it does not
  * draw, so a save never loses them.</p>
  *
  * <p>Nothing is written until {@code save}. The server then runs the simulator's own loader over
@@ -246,11 +247,12 @@ export const ConfigBuilder = memo(function ConfigBuilder({
             />
           </Field>
           <div style={{ color: '#5f7a5f', marginTop: 8, lineHeight: 1.5 }}>
-            Chassis, drivetrain{state.document.intake ? ', intake' : ''} and launcher numbers are
+            Drivetrain{state.document.intake ? ', intake' : ''} and launcher numbers are
             kept as they are in the file. Edit them there.
           </div>
         </section>
 
+        <ChassisSection chassis={blockFields(state, 'chassis')} setState={setState} />
         <CameraSection camera={blockFields(state, 'camera')} setState={setState} />
         <PinpointSection pinpoint={blockFields(state, 'pinpoint')} setState={setState} />
 
@@ -482,6 +484,37 @@ const MOUNT_LABEL: Record<string, string> = {
   pitchDegrees: 'pitch °',
   rollDegrees: 'roll °',
 };
+
+const CHASSIS_LABEL: Record<(typeof CHASSIS_SIZE)[number], string> = {
+  widthMetres: 'width m',
+  lengthMetres: 'length m',
+  heightMetres: 'height m',
+  deckHeightMetres: 'deck m',
+  massKilograms: 'mass kg',
+};
+
+/**
+ * The chassis box: the footprint it collides with, how tall the frame is, how high the deck sits
+ * (where a camera with no height of its own is mounted), and what it weighs.
+ */
+function ChassisSection({ chassis, setState }: { chassis: Record<string, unknown> | null; setState: SetState }) {
+  const fields = chassis ?? {};
+  return (
+    <section style={card} aria-label="chassis">
+      <div style={railHeading}>chassis</div>
+      <div style={geometryRow} title="Width is side to side, length front to back. A legal robot starts inside 18 in (0.4572 m).">
+        {CHASSIS_SIZE.map((field) => (
+          <NumberField
+            key={field}
+            label={CHASSIS_LABEL[field]}
+            value={fields[field]}
+            onChange={(v) => setState((s) => setBlockField(s, 'chassis', field, v))}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
 
 /**
  * The webcam: what it is configured under, where it is bolted and how fast it streams. Height may

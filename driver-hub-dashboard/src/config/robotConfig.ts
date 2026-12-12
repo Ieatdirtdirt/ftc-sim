@@ -6,7 +6,7 @@
  * every save, so this module does not try to be a second copy of it. It does two things the
  * loader cannot. It turns the file's name-keyed device maps into rows a person can add, rename and
  * delete, and it edits the blocks that describe one named device each: the IMU, the webcam and its
- * mount, and the goBILDA Pinpoint. And it keeps every key it does not edit, so loading a file and saving it untouched
+ * mount, and the goBILDA Pinpoint, plus the chassis's size and mass. And it keeps every key it does not edit, so loading a file and saving it untouched
  * writes back the same document: a chassis block, a pinpoint, a sweep volume or a field from a
  * newer build all survive a round trip through the page.</p>
  */
@@ -294,6 +294,9 @@ export function setTopLevel(state: BuilderState, key: string, value: unknown): B
  */
 export type DeviceBlock = 'imu' | 'camera' | 'pinpoint';
 
+/** A top-level block the page edits field by field: a device's, or the chassis's. */
+export type Block = DeviceBlock | 'chassis';
+
 /** Sets {@code name} inside a top-level block, which is how the IMU, camera and Pinpoint are named. */
 export function setBlockName(state: BuilderState, block: DeviceBlock, name: string): BuilderState {
   return setBlockField(state, block, 'name', name);
@@ -305,7 +308,7 @@ export function blockName(state: BuilderState, block: DeviceBlock): string {
 }
 
 /** A top-level block's fields, or null when the file has no such block. */
-export function blockFields(state: BuilderState, block: DeviceBlock): JsonObject | null {
+export function blockFields(state: BuilderState, block: Block): JsonObject | null {
   const current = state.document[block];
   return isObject(current) ? current : null;
 }
@@ -317,7 +320,7 @@ export function blockFields(state: BuilderState, block: DeviceBlock): JsonObject
  */
 export function setBlockField(
   state: BuilderState,
-  block: DeviceBlock,
+  block: Block,
   field: string,
   value: unknown,
 ): BuilderState {
@@ -411,6 +414,15 @@ export const VOLUME_EXTENTS = ['lengthMetres', 'widthMetres', 'tallMetres'] as c
 /** A distance sensor is a point and a direction; see {@code SensorConfig.from}. */
 export const DISTANCE_MOUNT = ['forwardMetres', 'leftMetres', 'heightMetres', 'yawDegrees', 'pitchDegrees'] as const;
 
+/** The chassis box and its mass, every one required and positive; see {@code ChassisConfig.from}. */
+export const CHASSIS_SIZE = [
+  'widthMetres',
+  'lengthMetres',
+  'heightMetres',
+  'deckHeightMetres',
+  'massKilograms',
+] as const;
+
 /** The camera mount's required numbers; {@code heightMetres} is optional and defaults to the deck. */
 export const CAMERA_MOUNT = ['forwardMetres', 'leftMetres', 'yawDegrees', 'pitchDegrees', 'rollDegrees'] as const;
 
@@ -482,6 +494,10 @@ export function problems(state: BuilderState, fileName: string): string[] {
         }
       }
     }
+  }
+  const chassis = blockFields(state, 'chassis') ?? {};
+  for (const field of CHASSIS_SIZE) {
+    if (!positive(chassis[field])) found.push(`chassis: ${field} must be a positive number`);
   }
   const camera = blockFields(state, 'camera');
   if (camera) {
