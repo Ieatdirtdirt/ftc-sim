@@ -184,4 +184,129 @@ describe('the config builder', () => {
     show({ ...p, setup: null });
     expect(host.querySelector('[role="status"]')).toBeNull();
   });
+
+  it('adds a pinpoint, configures it, saves it, and shows it again after a reload', () => {
+    const p = props({ configName: 'example', loaded: { name: 'example', config: example } });
+    show(p);
+    const pinpoint = () => section('pinpoint');
+    expect(pinpoint().textContent).toContain('none');
+    click(buttonIn(pinpoint(), '+ add pinpoint'));
+
+    type(pinpoint().querySelector<HTMLInputElement>('input[aria-label="pinpoint name"]')!, 'odo');
+    type(pinpoint().querySelector<HTMLInputElement>('input[aria-label="x pod left m"]')!, '0.12');
+    type(pinpoint().querySelector<HTMLInputElement>('input[aria-label="y pod fwd m"]')!, '-0.04');
+    const pod = pinpoint().querySelector<HTMLSelectElement>('select[aria-label="pod type"]')!;
+    act(() => {
+      pod.value = 'Swingarm pod';
+      pod.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    click(buttonIn(pinpoint(), 'x reversed'));
+
+    click(buttonIn(host, 'save'));
+    const written = (p.onSave as ReturnType<typeof vi.fn>).mock.calls[0][1];
+    expect(written.pinpoint).toEqual({
+      name: 'odo',
+      xPodLeftMetres: 0.12,
+      yPodForwardMetres: -0.04,
+      ticksPerMm: 13.26291192,
+      xPodReversed: true,
+      yPodReversed: false,
+    });
+    // The rest of the document went back as it came.
+    const { pinpoint: _added, ...rest } = written;
+    expect(rest).toEqual(example);
+
+    // Reloaded, the page shows what was saved and has nothing unsaved.
+    act(() => root.render(null));
+    const reloaded = props({ configName: 'example', loaded: { name: 'example', config: written } });
+    show(reloaded);
+    expect(pinpoint().querySelector<HTMLInputElement>('input[aria-label="pinpoint name"]')!.value).toBe('odo');
+    expect(pinpoint().querySelector<HTMLInputElement>('input[aria-label="x pod left m"]')!.value).toBe('0.12');
+    expect(pinpoint().querySelector<HTMLInputElement>('input[aria-label="ticks/mm"]')!.value).toBe('13.26291192');
+    expect(pinpoint().querySelector<HTMLSelectElement>('select[aria-label="pod type"]')!.value).toBe('Swingarm pod');
+    expect(host.textContent).not.toContain('unsaved');
+
+    // Removed, the file says "none" by leaving the block out.
+    click(buttonIn(pinpoint(), 'remove pinpoint'));
+    expect(pinpoint().textContent).toContain('none');
+    click(buttonIn(host, 'save'));
+    const removed = (reloaded.onSave as ReturnType<typeof vi.fn>).mock.calls[0][1];
+    expect(removed).toEqual(example);
+  });
+
+  it('holds save back when the pinpoint shares a name with another device', () => {
+    show(props({ configName: 'example', loaded: { name: 'example', config: example } }));
+    click(buttonIn(section('pinpoint'), '+ add pinpoint'));
+    type(section('pinpoint').querySelector<HTMLInputElement>('input[aria-label="pinpoint name"]')!, 'imu');
+    expect(buttonIn(host, 'save').disabled).toBe(true);
+    expect(host.textContent).toContain('"imu" names 2 devices');
+  });
+
+  it('edits the webcam mount and saves it, keeping the rest of the camera block', () => {
+    const p = props({ configName: 'example', loaded: { name: 'example', config: example } });
+    show(p);
+    const webcam = section('webcam');
+    type(webcam.querySelector<HTMLInputElement>('input[aria-label="camera name"]')!, 'Webcam 2');
+    type(webcam.querySelector<HTMLInputElement>('input[aria-label="pitch °"]')!, '20');
+    type(webcam.querySelector<HTMLInputElement>('input[aria-label="fps"]')!, '15');
+    // Empty height means the deck; the key goes, rather than a null the loader would refuse.
+    type(webcam.querySelector<HTMLInputElement>('input[aria-label="height m"]')!, '');
+    expect(buttonIn(host, 'save').disabled).toBe(false);
+    click(buttonIn(host, 'save'));
+    const written = (p.onSave as ReturnType<typeof vi.fn>).mock.calls[0][1];
+    const { heightMetres: _deck, ...camera } = example.camera;
+    expect(written.camera).toEqual({ ...camera, name: 'Webcam 2', pitchDegrees: 20, framesPerSecond: 15 });
+
+    act(() => root.render(null));
+    show(props({ configName: 'example', loaded: { name: 'example', config: written } }));
+    expect(section('webcam').querySelector<HTMLInputElement>('input[aria-label="pitch °"]')!.value).toBe('20');
+    expect(section('webcam').querySelector<HTMLInputElement>('input[aria-label="height m"]')!.value).toBe('');
+  });
+
+  it('edits a sensor\'s mount, adds a distance sensor, and reloads them as saved', () => {
+    const p = props({ configName: 'example', loaded: { name: 'example', config: example } });
+    show(p);
+    const sensors = () => section('sensors');
+    const touch = () => sensors().querySelector<HTMLElement>('[data-device="intakeTouch"]')!;
+    type(touch().querySelector<HTMLInputElement>('input[aria-label="fwd m"]')!, '0.3');
+
+    click(buttonIn(sensors(), '+ add sensor'));
+    const added = sensors().querySelector<HTMLElement>('[data-device="sensor1"]')!;
+    const kind = added.querySelector<HTMLSelectElement>('select[aria-label="sensor type"]')!;
+    act(() => {
+      kind.value = 'distance';
+      kind.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const sensor1 = () => sensors().querySelector<HTMLElement>('[data-device="sensor1"]')!;
+    type(sensor1().querySelector<HTMLInputElement>('input[aria-label="yaw °"]')!, '90');
+    type(sensor1().querySelector<HTMLInputElement>('input[aria-label="range m"]')!, '1.5');
+
+    click(buttonIn(host, 'save'));
+    const written = (p.onSave as ReturnType<typeof vi.fn>).mock.calls[0][1];
+    expect(written.sensors.intakeTouch.volume).toEqual({ ...example.sensors.intakeTouch.volume, forwardMetres: 0.3 });
+    expect(written.sensors.sensor1).toEqual({
+      type: 'distance',
+      forwardMetres: 0.2,
+      leftMetres: 0.0,
+      heightMetres: 0.05,
+      yawDegrees: 90,
+      pitchDegrees: 0.0,
+      maxRangeMetres: 1.5,
+    });
+
+    act(() => root.render(null));
+    show(props({ configName: 'example', loaded: { name: 'example', config: written } }));
+    expect(touch().querySelector<HTMLInputElement>('input[aria-label="fwd m"]')!.value).toBe('0.3');
+    expect(sensor1().querySelector<HTMLInputElement>('input[aria-label="yaw °"]')!.value).toBe('90');
+    click(sensors().querySelector<HTMLButtonElement>('button[aria-label="remove sensor1"]')!);
+    expect(sensors().querySelector('[data-device="sensor1"]')).toBeNull();
+  });
+
+  it('saves the example robot untouched exactly as it was read', () => {
+    const p = props({ configName: 'example', loaded: { name: 'example', config: example } });
+    show(p);
+    click(buttonIn(host, 'save'));
+    const written = (p.onSave as ReturnType<typeof vi.fn>).mock.calls[0][1];
+    expect(JSON.stringify(written)).toBe(JSON.stringify(example));
+  });
 });

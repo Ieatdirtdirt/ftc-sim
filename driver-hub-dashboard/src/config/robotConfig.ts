@@ -5,7 +5,8 @@
  * RobotConfig}. That loader is the authority on what a valid robot is, and the server runs it on
  * every save, so this module does not try to be a second copy of it. It does two things the
  * loader cannot. It turns the file's name-keyed device maps into rows a person can add, rename and
- * delete. And it keeps every key it does not edit, so loading a file and saving it untouched
+ * delete, and it edits the blocks that describe one named device each: the IMU, the webcam and its
+ * mount, and the goBILDA Pinpoint. And it keeps every key it does not edit, so loading a file and saving it untouched
  * writes back the same document: a chassis block, a pinpoint, a sweep volume or a field from a
  * newer build all survive a round trip through the page.</p>
  */
@@ -32,6 +33,11 @@ export interface BuilderState {
   motors: DeviceRow[];
   servos: DeviceRow[];
   sensors: DeviceRow[];
+  /**
+   * The file's top-level keys in the order it declared them, so a save writes them back in that
+   * order: a pinpoint after the sensors stays after the sensors. Keys the page adds go last.
+   */
+  order?: string[];
 }
 
 /** The motor roles the drive model knows. Anything else is a mechanism it leaves alone. */
@@ -81,6 +87,7 @@ export function fromDocument(raw: unknown): BuilderState {
     motors: rows(document.motors),
     servos: rows(document.servos),
     sensors: rows(document.sensors),
+    order: Object.keys(document),
   };
   delete document.motors;
   delete document.servos;
@@ -105,22 +112,30 @@ function section(list: DeviceRow[]): JsonObject {
  */
 export function toDocument(state: BuilderState): JsonObject {
   const motorNames = new Set(state.motors.map((row) => row.name));
-  const out: JsonObject = {};
-  // Version, name and the physical blocks first, in the order they were read; devices after.
+  const blocks: JsonObject = {};
   for (const [key, value] of Object.entries(state.document)) {
     if (key === 'launchers') continue;
-    out[key] = value;
+    blocks[key] = value;
   }
-  out.motors = section(state.motors);
+  blocks.motors = section(state.motors);
   const launchers = isObject(state.document.launchers) ? state.document.launchers : null;
   if (launchers) {
     const kept = Object.fromEntries(
       Object.entries(launchers).filter(([motor]) => motorNames.has(motor)),
     );
-    if (Object.keys(kept).length > 0) out.launchers = kept;
+    if (Object.keys(kept).length > 0) blocks.launchers = kept;
   }
-  if (state.servos.length > 0) out.servos = section(state.servos);
-  if (state.sensors.length > 0) out.sensors = section(state.sensors);
+  if (state.servos.length > 0) blocks.servos = section(state.servos);
+  if (state.sensors.length > 0) blocks.sensors = section(state.sensors);
+  // The order the file was read in, then anything new. A new robot has no order of its own, so
+  // it gets the hand-written files' one: version, name and the physical blocks; devices after.
+  const out: JsonObject = {};
+  for (const key of state.order ?? []) {
+    if (key in blocks) out[key] = blocks[key];
+  }
+  for (const key of Object.keys(blocks)) {
+    if (!(key in out)) out[key] = blocks[key];
+  }
   return out;
 }
 
@@ -272,15 +287,139 @@ export function setTopLevel(state: BuilderState, key: string, value: unknown): B
   return { ...state, document: { ...state.document, [key]: value } };
 }
 
-/** Sets {@code name} inside a top-level block, which is how the IMU and camera are named. */
-export function setBlockName(state: BuilderState, block: 'imu' | 'camera', name: string): BuilderState {
-  const current = isObject(state.document[block]) ? (state.document[block] as JsonObject) : {};
-  return setTopLevel(state, block, { ...current, name });
+/**
+ * The top-level blocks that each describe one named device: the IMU, the webcam and the goBILDA
+ * Pinpoint. There is one of each at most, so they are blocks rather than rows, and their {@code
+ * name} shares the hardwareMap namespace with every motor, servo and sensor.
+ */
+export type DeviceBlock = 'imu' | 'camera' | 'pinpoint';
+
+/** Sets {@code name} inside a top-level block, which is how the IMU, camera and Pinpoint are named. */
+export function setBlockName(state: BuilderState, block: DeviceBlock, name: string): BuilderState {
+  return setBlockField(state, block, 'name', name);
 }
 
-export function blockName(state: BuilderState, block: 'imu' | 'camera'): string {
+export function blockName(state: BuilderState, block: DeviceBlock): string {
   const current = state.document[block];
   return isObject(current) && typeof current.name === 'string' ? current.name : '';
+}
+
+/** A top-level block's fields, or null when the file has no such block. */
+export function blockFields(state: BuilderState, block: DeviceBlock): JsonObject | null {
+  const current = state.document[block];
+  return isObject(current) ? current : null;
+}
+
+/**
+ * Sets one field of a top-level block, keeping the rest of it, unknown keys included. {@code
+ * undefined} removes the field, which is how an optional one (the camera's height) goes back to
+ * its default.
+ */
+export function setBlockField(
+  state: BuilderState,
+  block: DeviceBlock,
+  field: string,
+  value: unknown,
+): BuilderState {
+  const current = blockFields(state, block) ?? {};
+  const next: JsonObject = { ...current, [field]: value };
+  if (value === undefined) delete next[field];
+  return setTopLevel(state, block, next);
+}
+
+/** goBILDA's pods in ticks per millimetre, as {@code PinpointMount} and the SDK driver declare them. */
+export const PINPOINT_PODS = [
+  { label: '4-Bar pod', ticksPerMm: 19.89436789 },
+  { label: 'Swingarm pod', ticksPerMm: 13.26291192 },
+] as const;
+
+/**
+ * A Pinpoint as {@code PinpointMount.centred} builds one: both pods on the tracking point, 4-Bar
+ * pods, counting the way the driver calls forward. Every field the loader requires is present, so
+ * enabling it and saving loads first time.
+ */
+export function defaultPinpoint(name = 'pinpoint'): JsonObject {
+  return {
+    name,
+    xPodLeftMetres: 0.0,
+    yPodForwardMetres: 0.0,
+    ticksPerMm: PINPOINT_PODS[0].ticksPerMm,
+    xPodReversed: false,
+    yPodReversed: false,
+  };
+}
+
+/**
+ * Gives the robot a Pinpoint, named so that it does not collide with a device already there. A
+ * robot that has one already keeps it.
+ */
+export function enablePinpoint(state: BuilderState): BuilderState {
+  if (blockFields(state, 'pinpoint')) return state;
+  const taken = new Set(deviceNames(state));
+  let name = 'pinpoint';
+  for (let n = 2; taken.has(name); n++) name = `pinpoint${n}`;
+  return setTopLevel(state, 'pinpoint', defaultPinpoint(name));
+}
+
+/** Takes the Pinpoint off the robot: absent is how the file says "no dead-wheel odometry". */
+export function disablePinpoint(state: BuilderState): BuilderState {
+  const document = { ...state.document };
+  delete document.pinpoint;
+  return { ...state, document };
+}
+
+/**
+ * Sets one field of a sensor's {@code volume} (touch and colour sensors watch a box), keeping the
+ * rest of the box.
+ */
+export function setDeviceVolumeField(
+  state: BuilderState,
+  kind: DeviceKind,
+  id: number,
+  volumeKey: string,
+  field: string,
+  value: unknown,
+): BuilderState {
+  return withDevices(
+    state,
+    kind,
+    devicesOf(state, kind).map((row) => {
+      if (row.id !== id) return row;
+      const volume = isObject(row.fields[volumeKey]) ? (row.fields[volumeKey] as JsonObject) : {};
+      return { ...row, fields: { ...row.fields, [volumeKey]: { ...volume, [field]: value } } };
+    }),
+  );
+}
+
+/** Every name an OpMode can pass to hardwareMap.get, in the order the page shows them. */
+function deviceNames(state: BuilderState): string[] {
+  const names = [
+    ...state.motors.map((row) => row.name),
+    ...state.servos.map((row) => row.name),
+    ...state.sensors.map((row) => row.name),
+    blockName(state, 'imu'),
+    blockName(state, 'camera'),
+  ];
+  if (blockFields(state, 'pinpoint')) names.push(blockName(state, 'pinpoint'));
+  return names;
+}
+
+/** A volume's offsets may be anything finite; a box with a zero side contains nothing. */
+export const VOLUME_OFFSETS = ['forwardMetres', 'leftMetres', 'heightMetres'] as const;
+export const VOLUME_EXTENTS = ['lengthMetres', 'widthMetres', 'tallMetres'] as const;
+
+/** A distance sensor is a point and a direction; see {@code SensorConfig.from}. */
+export const DISTANCE_MOUNT = ['forwardMetres', 'leftMetres', 'heightMetres', 'yawDegrees', 'pitchDegrees'] as const;
+
+/** The camera mount's required numbers; {@code heightMetres} is optional and defaults to the deck. */
+export const CAMERA_MOUNT = ['forwardMetres', 'leftMetres', 'yawDegrees', 'pitchDegrees', 'rollDegrees'] as const;
+
+function finite(value: unknown): boolean {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function positive(value: unknown): boolean {
+  return finite(value) && (value as number) > 0;
 }
 
 /** Names a file may have on the server; the same whitelist as {@code RobotConfigStore}. */
@@ -308,13 +447,7 @@ export function problems(state: BuilderState, fileName: string): string[] {
   // One namespace for every device, as on a real hub: hardwareMap.get(name) cannot tell two
   // devices of the same name apart, whatever their kinds.
   const seen = new Map<string, number>();
-  for (const name of [
-    ...state.motors.map((row) => row.name),
-    ...state.servos.map((row) => row.name),
-    ...state.sensors.map((row) => row.name),
-    blockName(state, 'imu'),
-    blockName(state, 'camera'),
-  ]) {
+  for (const name of deviceNames(state)) {
     seen.set(name, (seen.get(name) ?? 0) + 1);
   }
   for (const [name, count] of seen) {
@@ -330,11 +463,44 @@ export function problems(state: BuilderState, fileName: string): string[] {
     }
   }
   for (const row of state.sensors) {
-    if (row.fields.type === 'distance') {
-      const range = row.fields.maxRangeMetres;
-      if (typeof range !== 'number' || !(range > 0)) {
+    const type = row.fields.type;
+    if (type === 'distance') {
+      for (const field of DISTANCE_MOUNT) {
+        if (!finite(row.fields[field])) found.push(`sensor "${row.name}": ${field} must be a number`);
+      }
+      if (!positive(row.fields.maxRangeMetres)) {
         found.push(`sensor "${row.name}": maxRangeMetres must be a positive number`);
       }
+    } else if (type === 'touch' || type === 'color') {
+      const volume = isObject(row.fields.volume) ? row.fields.volume : {};
+      for (const field of VOLUME_OFFSETS) {
+        if (!finite(volume[field])) found.push(`sensor "${row.name}": volume.${field} must be a number`);
+      }
+      for (const field of VOLUME_EXTENTS) {
+        if (!positive(volume[field])) {
+          found.push(`sensor "${row.name}": volume.${field} must be a positive number`);
+        }
+      }
+    }
+  }
+  const camera = blockFields(state, 'camera');
+  if (camera) {
+    for (const field of CAMERA_MOUNT) {
+      if (!finite(camera[field])) found.push(`webcam: ${field} must be a number`);
+    }
+    if ('heightMetres' in camera && !positive(camera.heightMetres)) {
+      found.push('webcam: heightMetres must be a positive number, or empty for the deck height');
+    }
+    if (!positive(camera.framesPerSecond)) found.push('webcam: framesPerSecond must be a positive number');
+  }
+  const pinpoint = blockFields(state, 'pinpoint');
+  if (pinpoint) {
+    for (const field of ['xPodLeftMetres', 'yPodForwardMetres']) {
+      if (!finite(pinpoint[field])) found.push(`pinpoint: ${field} must be a number`);
+    }
+    if (!positive(pinpoint.ticksPerMm)) found.push('pinpoint: ticksPerMm must be a positive number');
+    for (const field of ['xPodReversed', 'yPodReversed']) {
+      if (typeof pinpoint[field] !== 'boolean') found.push(`pinpoint: ${field} must be true or false`);
     }
   }
   return found;

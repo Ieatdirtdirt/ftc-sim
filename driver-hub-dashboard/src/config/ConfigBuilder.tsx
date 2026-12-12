@@ -1,20 +1,30 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { activeChip, button, chip, controlLabel, numberInput, railHeading, smallSelect } from '../ui';
 import {
+  CAMERA_MOUNT,
+  DISTANCE_MOUNT,
   MOTOR_ROLES,
+  PINPOINT_PODS,
   SENSOR_TYPES,
   SERVO_TYPES,
+  VOLUME_EXTENTS,
+  VOLUME_OFFSETS,
   addDevice,
+  blockFields,
   blockName,
   devicesOf,
+  disablePinpoint,
+  enablePinpoint,
   fromDocument,
   newRobot,
   problems,
   removeDevice,
   renameDevice,
+  setBlockField,
   setBlockName,
   setDeviceField,
   setDeviceType,
+  setDeviceVolumeField,
   setTopLevel,
   toDocument,
   type BuilderState,
@@ -28,10 +38,12 @@ import type { ConfigRecord, ConfigSetup } from '../protocol';
  * its devices.
  *
  * <p>Devices only, deliberately. Motors, servos and sensors are what change between one build of a
- * robot and the next. A device's name is what an OpMode asks {@code hardwareMap} for, so a
- * misspelling here is the bug a driver hits at INIT. Chassis dimensions and the drivetrain's
- * physics are numbers measured once and edited in the file. The page carries them through
- * untouched, along with every other block it does not draw, so a save never loses them.</p>
+ * robot and the next, and so are the singletons the file keeps as blocks of their own: the IMU,
+ * the webcam and where it is mounted, and the goBILDA Pinpoint and its pods. A device's name is
+ * what an OpMode asks {@code hardwareMap} for, so a misspelling here is the bug a driver hits at
+ * INIT. Chassis dimensions and the drivetrain's physics are numbers measured once and edited in
+ * the file. The page carries them through untouched, along with every other block it does not
+ * draw, so a save never loses them.</p>
  *
  * <p>Nothing is written until {@code save}. The server then runs the simulator's own loader over
  * the document before it replaces the file, and a refusal comes back here with the loader's
@@ -233,20 +245,14 @@ export const ConfigBuilder = memo(function ConfigBuilder({
               style={{ ...numberInput, width: 180 }}
             />
           </Field>
-          <Field label="webcam">
-            <input
-              aria-label="camera name"
-              value={blockName(state, 'camera')}
-              onChange={(event) => setState((s) => setBlockName(s, 'camera', event.target.value))}
-              style={{ ...numberInput, width: 180 }}
-            />
-          </Field>
           <div style={{ color: '#5f7a5f', marginTop: 8, lineHeight: 1.5 }}>
-            Chassis, drivetrain, camera mount{state.document.pinpoint ? ', pinpoint' : ''}
-            {state.document.intake ? ', intake' : ''} and launcher numbers are kept as they are in
-            the file. Edit them there. The camera can be aimed live from the scene view.
+            Chassis, drivetrain{state.document.intake ? ', intake' : ''} and launcher numbers are
+            kept as they are in the file. Edit them there.
           </div>
         </section>
+
+        <CameraSection camera={blockFields(state, 'camera')} setState={setState} />
+        <PinpointSection pinpoint={blockFields(state, 'pinpoint')} setState={setState} />
 
         <DeviceSection
           kind="motor"
@@ -423,6 +429,31 @@ function DeviceEditor({
           )}
         </>
       )}
+      {kind === 'sensor' && type === 'distance' && (
+        <div style={geometryRow} title="Where the ray starts, from the robot's centre and the floor, and where it points.">
+          {DISTANCE_MOUNT.map((field) => (
+            <NumberField
+              key={field}
+              label={MOUNT_LABEL[field]}
+              value={row.fields[field]}
+              onChange={(v) => set(field, v)}
+            />
+          ))}
+        </div>
+      )}
+      {kind === 'sensor' && (type === 'touch' || type === 'color') && (
+        <div style={geometryRow} title="The box the sensor watches: its centre from the robot's centre and the floor, and its size.">
+          <span style={{ color: '#5f7a5f', fontSize: 11 }}>volume</span>
+          {[...VOLUME_OFFSETS, ...VOLUME_EXTENTS].map((field) => (
+            <NumberField
+              key={field}
+              label={MOUNT_LABEL[field]}
+              value={volumeOf(row)[field]}
+              onChange={(v) => setState((s) => setDeviceVolumeField(s, kind, row.id, 'volume', field, v))}
+            />
+          ))}
+        </div>
+      )}
       <button
         style={{ ...chip, marginLeft: 'auto' }}
         onClick={() => setState((s) => removeDevice(s, kind, row.id))}
@@ -431,6 +462,153 @@ function DeviceEditor({
         remove
       </button>
     </div>
+  );
+}
+
+function volumeOf(row: DeviceRow): Record<string, unknown> {
+  const volume = row.fields.volume;
+  return typeof volume === 'object' && volume !== null ? (volume as Record<string, unknown>) : {};
+}
+
+/** Short labels for the mount fields, which double as the inputs' accessible names. */
+const MOUNT_LABEL: Record<string, string> = {
+  forwardMetres: 'fwd m',
+  leftMetres: 'left m',
+  heightMetres: 'height m',
+  lengthMetres: 'length m',
+  widthMetres: 'width m',
+  tallMetres: 'tall m',
+  yawDegrees: 'yaw °',
+  pitchDegrees: 'pitch °',
+  rollDegrees: 'roll °',
+};
+
+/**
+ * The webcam: what it is configured under, where it is bolted and how fast it streams. Height may
+ * be left empty, which the loader reads as "on the chassis deck".
+ */
+function CameraSection({ camera, setState }: { camera: Record<string, unknown> | null; setState: SetState }) {
+  const fields = camera ?? {};
+  const set = (field: string, value: unknown) => setState((s) => setBlockField(s, 'camera', field, value));
+  return (
+    <section style={card} aria-label="webcam">
+      <div style={railHeading}>webcam</div>
+      <Field label="name">
+        <input
+          aria-label="camera name"
+          value={typeof fields.name === 'string' ? fields.name : ''}
+          onChange={(event) => setState((s) => setBlockName(s, 'camera', event.target.value))}
+          style={{ ...numberInput, width: 180 }}
+        />
+      </Field>
+      <div style={geometryRow} title="From the robot's centre: forward, to the left, above the floor.">
+        {CAMERA_MOUNT.slice(0, 2).map((field) => (
+          <NumberField key={field} label={MOUNT_LABEL[field]} value={fields[field]} onChange={(v) => set(field, v)} />
+        ))}
+        <NumberField
+          label={MOUNT_LABEL.heightMetres}
+          value={fields.heightMetres}
+          placeholder="deck"
+          onChange={(v) => set('heightMetres', v === null ? undefined : v)}
+        />
+      </div>
+      <div style={geometryRow} title="Which way it is aimed: yaw left, pitch down, roll.">
+        {CAMERA_MOUNT.slice(2).map((field) => (
+          <NumberField key={field} label={MOUNT_LABEL[field]} value={fields[field]} onChange={(v) => set(field, v)} />
+        ))}
+        <NumberField label="fps" value={fields.framesPerSecond} onChange={(v) => set('framesPerSecond', v)} />
+      </div>
+      <div style={{ color: '#5f7a5f', marginTop: 6 }}>The camera can also be aimed live from the scene view.</div>
+    </section>
+  );
+}
+
+/**
+ * The goBILDA Pinpoint, if the robot has one: its name, where its two pods sit, which pods they
+ * are and which way they count. Offsets follow the Pinpoint's own convention, which is what makes
+ * the numbers here the same ones a team types into {@code setOffsets}.
+ */
+function PinpointSection({ pinpoint, setState }: { pinpoint: Record<string, unknown> | null; setState: SetState }) {
+  const set = (field: string, value: unknown) => setState((s) => setBlockField(s, 'pinpoint', field, value));
+  const ticks = pinpoint?.ticksPerMm;
+  const pod = PINPOINT_PODS.find((p) => p.ticksPerMm === ticks);
+  return (
+    <section style={card} aria-label="pinpoint">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <span style={{ ...railHeading, margin: 0 }}>pinpoint</span>
+        {pinpoint ? (
+          <button style={{ ...chip, marginLeft: 'auto' }} onClick={() => setState(disablePinpoint)}>
+            remove pinpoint
+          </button>
+        ) : (
+          <button style={chip} onClick={() => setState(enablePinpoint)}>
+            + add pinpoint
+          </button>
+        )}
+      </div>
+      {!pinpoint && <div style={{ color: '#555' }}>none: no dead-wheel odometry</div>}
+      {pinpoint && (
+        <>
+          <Field label="name">
+            <input
+              aria-label="pinpoint name"
+              value={typeof pinpoint.name === 'string' ? pinpoint.name : ''}
+              onChange={(event) => setState((s) => setBlockName(s, 'pinpoint', event.target.value))}
+              style={{ ...numberInput, width: 180 }}
+              title="The name the OpMode passes to hardwareMap.get(GoBildaPinpointDriver.class, ...)."
+            />
+          </Field>
+          <div
+            style={geometryRow}
+            title={
+              'Pod offsets from the tracking point, as the Pinpoint takes them: the X (forward) pod is ' +
+              'measured to the left, the Y (strafe) pod forward.'
+            }
+          >
+            <NumberField label="x pod left m" value={pinpoint.xPodLeftMetres} onChange={(v) => set('xPodLeftMetres', v)} />
+            <NumberField
+              label="y pod fwd m"
+              value={pinpoint.yPodForwardMetres}
+              onChange={(v) => set('yPodForwardMetres', v)}
+            />
+          </div>
+          <div style={geometryRow}>
+            <select
+              aria-label="pod type"
+              value={pod ? pod.label : 'custom'}
+              onChange={(event) => {
+                const chosen = PINPOINT_PODS.find((p) => p.label === event.target.value);
+                if (chosen) set('ticksPerMm', chosen.ticksPerMm);
+              }}
+              style={smallSelect}
+              title="Which goBILDA pod, which decides how many encoder ticks a millimetre is."
+            >
+              {PINPOINT_PODS.map((p) => (
+                <option key={p.label} value={p.label}>
+                  {p.label}
+                </option>
+              ))}
+              <option value="custom">custom</option>
+            </select>
+            <NumberField label="ticks/mm" value={ticks} onChange={(v) => set('ticksPerMm', v)} />
+            <button
+              style={pinpoint.xPodReversed === true ? activeChip : chip}
+              onClick={() => set('xPodReversed', pinpoint.xPodReversed !== true)}
+              title="The X pod counts down when the robot drives forward."
+            >
+              x reversed
+            </button>
+            <button
+              style={pinpoint.yPodReversed === true ? activeChip : chip}
+              onClick={() => set('yPodReversed', pinpoint.yPodReversed !== true)}
+              title="The Y pod counts down when the robot strafes left."
+            >
+              y reversed
+            </button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -443,10 +621,12 @@ function NumberField({
   label,
   value,
   onChange,
+  placeholder,
 }: {
   label: string;
   value: unknown;
   onChange: (value: number | null) => void;
+  placeholder?: string;
 }) {
   const [text, setText] = useState(typeof value === 'number' ? String(value) : '');
   useEffect(() => {
@@ -461,6 +641,7 @@ function NumberField({
         aria-label={label}
         inputMode="decimal"
         value={text}
+        placeholder={placeholder}
         onChange={(event) => {
           setText(event.target.value);
           const parsed = event.target.value.trim() === '' ? null : Number(event.target.value);
@@ -507,6 +688,16 @@ const deviceRow: React.CSSProperties = {
   gap: 6,
   marginBottom: 6,
   color: '#9fd89f',
+};
+
+/** A second line under a device, for its mount: wraps with the row, starts on its own line. */
+const geometryRow: React.CSSProperties = {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 6,
+  flexBasis: '100%',
+  margin: '2px 0 4px',
 };
 
 const fieldRow: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 };
