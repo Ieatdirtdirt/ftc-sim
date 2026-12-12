@@ -184,8 +184,48 @@ class DashboardSetupTest {
         protocol.receive(save("example", exampleRobot()), replies);
 
         assertEquals(Arrays.asList("config/saved", "config/error"), routes(replies.replied));
+        assertTrue(replies.replied.get(1).payload.getAsJsonObject().get("message").getAsString()
+                .contains("no SimulatedRobot"), "the error says why");
         assertTrue(Files.exists(robotConfigDirectory.resolve("example.json")), "the save stands");
-        assertEquals("example", setupOf(protocol.configListEnvelope()).get("name").getAsString());
+        // The file is there and loads, so the store has no problem to report; the list must still
+        // say the session is waiting, and why, or the page reads the wait as over and leaves the
+        // builder for a field with no OpModes on it.
+        for (JsonObject wait : Arrays.asList(setupOf(replies.broadcast.get(0)),
+                setupOf(protocol.configListEnvelope()))) {
+            assertEquals("example", wait.get("name").getAsString());
+            assertTrue(wait.get("problem").isJsonPrimitive(), wait.toString());
+            assertTrue(wait.get("problem").getAsString().contains("no SimulatedRobot"),
+                    wait.toString());
+        }
+        assertEquals(Arrays.asList("opmode/list", "opmode/status", "sim/status"),
+                routes(protocol.greeting()), "still the robotless greeting");
+    }
+
+    @Test
+    void aSessionThatFailedToStartStartsOnTheNextSave() throws Exception {
+        boolean[] portFree = {false};
+        DashboardSetup setup = new DashboardSetup(
+                new org.ngicollective.ftcsim.sim.RobotConfigStore(robotConfigDirectory, "example"),
+                () -> {
+                    if (!portFree[0]) {
+                        throw new java.net.BindException("Address already in use");
+                    }
+                    return new DashboardSession(real, null, null);
+                });
+        DashboardProtocol protocol = new DashboardProtocol(
+                new SetupDashboardBackend(setup.name()), new LayoutStore(layoutDirectory),
+                new RobotConfigStore(robotConfigDirectory), setup, null);
+
+        protocol.receive(save("example", exampleRobot()), new RecordedReplies());
+        assertTrue(setupOf(protocol.configListEnvelope()).get("problem").getAsString()
+                .contains("Address already in use"));
+
+        portFree[0] = true;
+        RecordedReplies replies = new RecordedReplies();
+        protocol.receive(save("example", exampleRobot()), replies);
+
+        assertEquals(Arrays.asList("config/saved"), routes(replies.replied));
+        assertNull(setupOf(replies.broadcast.get(0)), "the wait is over");
     }
 
     @Test

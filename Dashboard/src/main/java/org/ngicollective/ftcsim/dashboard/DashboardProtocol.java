@@ -415,7 +415,7 @@ final class DashboardProtocol {
         } else {
             JsonObject required = new JsonObject();
             required.addProperty("name", waiting.name());
-            required.addProperty("problem", waiting.robot.check().problem());
+            required.addProperty("problem", waiting.problem());
             payload.add("setup", required);
         }
         return new Envelope("config", "list", payload);
@@ -432,7 +432,8 @@ final class DashboardProtocol {
      *
      * <p>A save under some other name leaves the wait as it is, and the list says which file is
      * still needed. A robot that loads but will not build is answered as a {@code config/error};
-     * the file stays saved and the session stays waiting.</p>
+     * the file stays saved and the session stays waiting, with the reason as its {@code problem}, and
+ * the next save of that name tries again.</p>
      */
     private void startIfConfigured(Replies replies) {
         List<Envelope> started = null;
@@ -442,6 +443,10 @@ final class DashboardProtocol {
                 try {
                     session = setup.starter.start();
                 } catch (Exception failed) {
+                    // Kept on the setup, so every list from now on, to a fresh browser too, says
+                    // the session is still waiting and why. The list is what keeps a page on the
+                    // builder, where this error is shown.
+                    setup.failed(failed);
                     replies.broadcast(configListEnvelope());
                     replies.reply(Envelope.error("config", "saved, but the simulation could not "
                             + "start: " + failed));

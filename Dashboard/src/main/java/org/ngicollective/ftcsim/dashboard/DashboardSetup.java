@@ -14,6 +14,11 @@ package org.ngicollective.ftcsim.dashboard;
  * <p>{@link #robot} is the same check startup made, so "present" means one thing on both sides of
  * the switch: the file is there and {@code RobotConfig.load} accepts it. A malformed file is
  * absent.</p>
+ *
+ * <p>A present config is not enough by itself: the session can still fail to start, for example
+ * because the camera stream's port is taken. Then {@link #failed} keeps the reason, and
+ * {@link #problem()} reports it, because the file now loads and the store has nothing to say. A
+ * wait reported with no problem would look to the page like a wait that is over.</p>
  */
 final class DashboardSetup {
 
@@ -27,9 +32,27 @@ final class DashboardSetup {
     final org.ngicollective.ftcsim.sim.RobotConfigStore robot;
     final Starter starter;
 
+    /** Why the last start failed, or null if none has been tried or the file changed since. */
+    private volatile String failure;
+
     DashboardSetup(org.ngicollective.ftcsim.sim.RobotConfigStore robot, Starter starter) {
         this.robot = robot;
         this.starter = starter;
+    }
+
+    /**
+     * Why the session is still waiting, fit to show a person: the store's reason while the config
+     * is missing or broken, otherwise why the last attempt to start failed. Null only when the
+     * config is present and no start has failed yet.
+     */
+    String problem() {
+        String absent = robot.check().problem();
+        return absent != null ? absent : failure;
+    }
+
+    /** Records why {@link #starter} failed, so {@link #problem()} can say so. */
+    void failed(Exception cause) {
+        failure = "the robot config loads, but the simulation could not start: " + cause;
     }
 
     /** The configuration's name: the file name, without {@code .json}, the builder must save. */

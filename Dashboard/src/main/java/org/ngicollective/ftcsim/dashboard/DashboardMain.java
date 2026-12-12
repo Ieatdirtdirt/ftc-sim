@@ -120,7 +120,16 @@ public final class DashboardMain {
             session = startSession(args, host);
         } else {
             setup = new DashboardSetup(robotConfig, () -> {
-                DashboardSession started = startSession(args, host);
+                DashboardSession started;
+                try {
+                    started = startSession(args, host);
+                } catch (Exception e) {
+                    // The page hears about this through config/error and config/list; the log
+                    // has to say it as well, or a terminal reads like a session that started.
+                    System.err.println("[dashboard] the robot config was saved, but the "
+                            + "simulation could not start: " + e);
+                    throw e;
+                }
                 live.set(started);
                 return started;
             });
@@ -216,8 +225,15 @@ public final class DashboardMain {
         if (backend.cameraFrames() != null) {
             int cameraPort = Integer.parseInt(
                     argument(args, "--camera-port", String.valueOf(DEFAULT_CAMERA_PORT)));
-            camera = new MjpegServer(host, cameraPort, CAMERA_PATH, CAMERA_FRAMES_PER_SECOND,
-                    new CameraViewFrames(backend));
+            try {
+                camera = new MjpegServer(host, cameraPort, CAMERA_PATH, CAMERA_FRAMES_PER_SECOND,
+                        new CameraViewFrames(backend));
+            } catch (IOException | RuntimeException e) {
+                // A session that started from the builder gets another try on the next save, so
+                // the half-built one must not keep its clock running.
+                backend.close();
+                throw e;
+            }
             camera.start();
             cameraStream = new CameraStreamInfo(camera.url(), CameraViewFrames.width(),
                     CameraViewFrames.height(), CAMERA_FRAMES_PER_SECOND);
