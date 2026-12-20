@@ -20,6 +20,7 @@ import org.ngicollective.ftcsim.dashboard.protocol.TelemetryFrame;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
@@ -38,6 +39,8 @@ final class SetupDashboardBackend implements DashboardBackend {
 
     private final String advice;
     private volatile SimStatus simStatus = new SimStatus(1.0, false, Alliance.RED);
+    // Kept so a pause pressed while building a config shows as paused, and can be undone.
+    private final List<Consumer<SimStatus>> simStatusListeners = new CopyOnWriteArrayList<>();
 
     /** @param configName the robot config the session is waiting for, to name in refusals */
     SetupDashboardBackend(String configName) {
@@ -165,11 +168,25 @@ final class SetupDashboardBackend implements DashboardBackend {
 
     @Override
     public void subscribeSimStatus(Consumer<SimStatus> listener) {
+        simStatusListeners.add(listener);
     }
 
     @Override
     public void setSimTime(double multiplier, boolean paused) {
-        simStatus = new SimStatus(multiplier, paused, simStatus.alliance);
+        // Refused here as the real backend refuses it, or it is carried over at startup and
+        // throws there instead, after the camera port is taken.
+        if (!Double.isFinite(multiplier)) {
+            throw new IllegalArgumentException(
+                    "the time multiplier must be a finite number, not " + multiplier);
+        }
+        publish(new SimStatus(multiplier, paused, simStatus.alliance));
+    }
+
+    private void publish(SimStatus next) {
+        simStatus = next;
+        for (Consumer<SimStatus> listener : simStatusListeners) {
+            listener.accept(next);
+        }
     }
 
     @Override
@@ -184,7 +201,7 @@ final class SetupDashboardBackend implements DashboardBackend {
 
     @Override
     public void setAlliance(Alliance alliance) {
-        simStatus = new SimStatus(simStatus.multiplier, simStatus.paused, alliance);
+        publish(new SimStatus(simStatus.multiplier, simStatus.paused, alliance));
     }
 
     @Override

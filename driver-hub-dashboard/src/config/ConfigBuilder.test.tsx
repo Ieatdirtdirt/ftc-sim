@@ -156,6 +156,14 @@ describe('the config builder', () => {
     expect(rpm.value).toBe('-3');
   });
 
+  it('holds save back on half-typed number text rather than reading it as empty', () => {
+    show(props({ configName: 'example', loaded: { name: 'example', config: example } }));
+    const height = host.querySelector<HTMLInputElement>('input[aria-label="height m"][placeholder="deck"]')!;
+    type(height, '-');
+    expect(height.value).toBe('-');
+    expect(buttonIn(host, 'save').disabled).toBe(true);
+  });
+
   it('holds save back while a device name is blank or taken, and says why', () => {
     show(props({ configName: 'example', loaded: { name: 'example', config: example } }));
     const fr = section('motors').querySelectorAll<HTMLInputElement>('input[aria-label="motor name"]')[1];

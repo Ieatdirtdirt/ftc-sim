@@ -216,6 +216,9 @@ export function useDashboard(url?: string): Dashboard {
     null,
   );
   const [robotConfigError, setRobotConfigError] = useState<string | null>(null);
+  // What the last save sent, so the cached load reply can be brought up to date when it lands.
+  // Otherwise reopening that file in the builder shows the document from before the save.
+  const pendingRobotConfigSave = useRef<ConfigRecord | null>(null);
   const [pose, setPose] = useState<SimPose | null>(null);
   const poseRef = useRef<SimPose | null>(null);
   const poseListeners = useRef(new Set<(pose: SimPose) => void>());
@@ -273,6 +276,9 @@ export function useDashboard(url?: string): Dashboard {
       },
       setSavedRobotConfig: (saved) => {
         setRobotConfigError(null);
+        const sent = pendingRobotConfigSave.current;
+        if (sent?.name === saved.name) setLoadedRobotConfig(sent);
+        pendingRobotConfigSave.current = null;
         setSavedRobotConfig(saved);
       },
       setRobotConfigError,
@@ -436,6 +442,7 @@ export function useDashboard(url?: string): Dashboard {
       (name: string, config: unknown) => {
         setRobotConfigError(null);
         setSavedRobotConfig(null);
+        pendingRobotConfigSave.current = { name, config: config as ConfigRecord['config'] };
         send('config', 'save', { name, config });
       },
       [send],

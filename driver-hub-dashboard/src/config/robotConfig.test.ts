@@ -83,6 +83,15 @@ describe('the robot config model', () => {
     expect(toDocument(state).launchers).toEqual({ right: { tag: 'R' }, right2: { tag: 'L' } });
   });
 
+  it('refuses a robot missing a drive wheel, which would only fail at INIT', () => {
+    let state = fromDocument(example);
+    const fl = devicesOf(state, 'motor').find((row) => row.name === 'FL')!;
+    state = setDeviceField(state, 'motor', fl.id, 'role', 'mechanism');
+    expect(problems(state, 'example')).toContain(
+      'a mecanum drivetrain needs exactly one "frontLeft" motor, not 0',
+    );
+  });
+
   it('writes a device named __proto__ as a key', () => {
     let state = fromDocument(example);
     const first = devicesOf(state, 'motor')[0];

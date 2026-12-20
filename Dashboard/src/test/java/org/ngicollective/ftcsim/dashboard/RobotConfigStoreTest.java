@@ -119,6 +119,14 @@ class RobotConfigStoreTest {
     }
 
     @Test
+    void refusesToReadAFileThatIsNotAnObjectSoTheBuilderStartsOver() throws Exception {
+        Files.write(directory.resolve("list.json"), "[]".getBytes(StandardCharsets.UTF_8));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> new RobotConfigStore(directory).read("list"));
+    }
+
+    @Test
     void anEmptyOrMissingDirectoryListsNothing() {
         assertTrue(new RobotConfigStore(directory.resolve("not-created-yet")).list().isEmpty());
     }

@@ -686,10 +686,11 @@ function NumberField({
 }) {
   const [text, setText] = useState(typeof value === 'number' ? String(value) : '');
   // What this field last reported. A value equal to it came from the typing, so the text stays
-  // as typed: "-", "3." and "1e" are on their way to a number, not wrong.
+  // as typed: "-", "3." and "1e" are on their way to a number. Until then they are reported as
+  // NaN, not null, so validation holds save back instead of reading them as "left empty".
   const emitted = useRef<unknown>(value);
   useEffect(() => {
-    if (value === emitted.current || (value === undefined && emitted.current === null)) return;
+    if (Object.is(value, emitted.current) || (value === undefined && emitted.current === null)) return;
     emitted.current = value;
     setText(typeof value === 'number' ? String(value) : '');
   }, [value]);
@@ -704,8 +705,8 @@ function NumberField({
         onChange={(event) => {
           setText(event.target.value);
           const parsed = event.target.value.trim() === '' ? null : Number(event.target.value);
-          emitted.current = parsed === null || Number.isNaN(parsed) ? null : parsed;
-          onChange(emitted.current as number | null);
+          emitted.current = parsed;
+          onChange(parsed);
         }}
         style={numberInput}
       />

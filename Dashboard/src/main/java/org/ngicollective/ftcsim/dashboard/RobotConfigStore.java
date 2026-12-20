@@ -94,7 +94,12 @@ public final class RobotConfigStore {
         try {
             String contents = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
             // Gson here is whatever RobotCore drags in (2.8.0), which has no static parseString.
-            return new JsonParser().parse(contents);
+            JsonElement document = new JsonParser().parse(contents);
+            // The builder can only show an object; anything else is reported, so it can start over.
+            if (!document.isJsonObject()) {
+                throw new IllegalArgumentException("\"" + name + "\" is not a JSON object");
+            }
+            return document;
         } catch (IOException e) {
             throw new UncheckedIOException("cannot read " + file, e);
         }

@@ -45,6 +45,9 @@ export interface BuilderState {
   order?: string[];
 }
 
+/** The four wheels DriveModel needs, one motor each. */
+const DRIVE_ROLES = ['frontLeft', 'frontRight', 'backLeft', 'backRight'] as const;
+
 /** The motor roles the drive model knows. Anything else is a mechanism it leaves alone. */
 export const MOTOR_ROLES = ['frontLeft', 'frontRight', 'backLeft', 'backRight', 'launcher', 'mechanism'] as const;
 
@@ -448,6 +451,11 @@ export function problems(state: BuilderState, fileName: string): string[] {
     found.push('robot name is blank');
   }
   if (state.motors.length === 0) found.push('a robot needs at least one motor');
+  // The loader accepts a robot without them, but DriveModel refuses it at INIT, which is too late.
+  for (const role of DRIVE_ROLES) {
+    const count = state.motors.filter((row) => row.fields.role === role).length;
+    if (count !== 1) found.push(`a mecanum drivetrain needs exactly one "${role}" motor, not ${count}`);
+  }
   // One namespace for every device, as on a real hub: hardwareMap.get(name) cannot tell two
   // devices of the same name apart, whatever their kinds.
   const seen = new Map<string, number>();
