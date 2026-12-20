@@ -424,7 +424,14 @@ export function useDashboard(url?: string): Dashboard {
     loadedRobotConfig,
     savedRobotConfig,
     robotConfigError,
-    loadRobotConfig: useCallback((name: string) => send('config', 'load', { name }), [send]),
+    loadRobotConfig: useCallback(
+      (name: string) => {
+        // So an error that arrives next is this load's, not a leftover from before.
+        setRobotConfigError(null);
+        send('config', 'load', { name });
+      },
+      [send],
+    ),
     saveRobotConfig: useCallback(
       (name: string, config: unknown) => {
         setRobotConfigError(null);

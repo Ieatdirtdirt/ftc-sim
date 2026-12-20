@@ -167,7 +167,8 @@ public final class RobotConfigStore {
             throw new IllegalArgumentException("a robot config name must be letters, digits, "
                     + "spaces, \"-\" or \"_\" (up to 40 characters); got \"" + name + "\"");
         }
-        if (FIELD_NAME.equals(name)) {
+        // Any case: on a case-insensitive filesystem "Field.json" is "field.json".
+        if (FIELD_NAME.equalsIgnoreCase(name)) {
             throw new IllegalArgumentException("\"field\" is the field description, not a robot");
         }
         return directory.resolve(name + EXTENSION);

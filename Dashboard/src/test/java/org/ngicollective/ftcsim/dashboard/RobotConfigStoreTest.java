@@ -104,6 +104,8 @@ class RobotConfigStoreTest {
         assertEquals(Arrays.asList("a", "b"), store.list());
         assertThrows(IllegalArgumentException.class, () -> store.read("field"));
         assertThrows(IllegalArgumentException.class, () -> store.save("field", example()));
+        // "Field.json" is "field.json" on a case-insensitive filesystem.
+        assertThrows(IllegalArgumentException.class, () -> store.save("Field", example()));
     }
 
     @Test

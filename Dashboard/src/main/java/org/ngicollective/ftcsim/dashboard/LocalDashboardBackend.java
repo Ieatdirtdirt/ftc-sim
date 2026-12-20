@@ -1624,6 +1624,18 @@ public class LocalDashboardBackend implements DashboardBackend {
      * thrown out of.
      */
     private void endRunLocked(String failure) {
+        // A tick can fail (a camera pipeline, say) while a linear OpMode's thread is still in its
+        // loop. Stop it before reporting STOPPED, or it keeps running beside the next OpMode.
+        if (harness instanceof LinearOpModeHarness && !((LinearOpModeHarness) harness).isFinished()) {
+            LinearOpModeHarness linear = (LinearOpModeHarness) harness;
+            linear.pressStop();
+            try {
+                linear.awaitCompletion(2000);
+            } catch (RuntimeException | Error e) {
+                // The failure that ended the run is the one worth reporting.
+                reportFault("stopping after a failed tick", e);
+            }
+        }
         dropHarnessLocked();
         restLocked();
         setStatusLocked(new OpModeStatus(null, OpModeStatus.State.STOPPED, failure));

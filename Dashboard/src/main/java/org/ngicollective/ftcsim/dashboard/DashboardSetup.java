@@ -42,12 +42,18 @@ final class DashboardSetup {
 
     /**
      * Why the session is still waiting, fit to show a person: the store's reason while the config
-     * is missing or broken, otherwise why the last attempt to start failed. Null only when the
-     * config is present and no start has failed yet.
+     * is missing or broken, otherwise why the last attempt to start failed. Never null: a file
+     * written on disk behind the builder's back has had no start tried yet, and a null here reads
+     * to the page as a wait that is over.
      */
     String problem() {
         String absent = robot.check().problem();
-        return absent != null ? absent : failure;
+        if (absent != null) {
+            return absent;
+        }
+        return failure != null ? failure
+                : "the robot config is there now but the simulation has not started; save it in "
+                        + "the builder to start it";
     }
 
     /** Records why {@link #starter} failed, so {@link #problem()} can say so. */

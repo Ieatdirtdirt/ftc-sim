@@ -206,45 +206,47 @@ public final class DashboardMain {
         }
 
         LocalDashboardBackend backend = new LocalDashboardBackend(robot, opModes);
-
-        // Applied to the session rather than to the robot, so it survives an init: see
-        // LocalDashboardBackend.loadScene. By name rather than by a scene this method loads
-        // itself, so that the one place which remembers what is in force is the one the browser's
-        // picker reads back. A misspelled name throws here, naming both places it looked, rather
-        // than starting a dashboard that quietly shows the official field.
-        if (scenarioName != null) {
-            backend.loadScenario(scenarioName);
-            System.out.println("[dashboard] scenario: " + scenarioName + "  ("
-                    + backend.scene().elements.size() + " game element(s))");
-        }
-
-        // Started before the socket advertises it. A robot with no camera gets no stream and no
-        // advertisement, and the panel says so.
+        // A session that started from the builder gets another try on the next save, so a
+        // half-built one must not keep its clock or its camera running.
         MjpegServer camera = null;
-        CameraStreamInfo cameraStream = null;
-        if (backend.cameraFrames() != null) {
-            int cameraPort = Integer.parseInt(
-                    argument(args, "--camera-port", String.valueOf(DEFAULT_CAMERA_PORT)));
-            try {
+        try {
+            // Applied to the session rather than to the robot, so it survives an init: see
+            // LocalDashboardBackend.loadScene. By name rather than by a scene this method loads
+            // itself, so that the one place which remembers what is in force is the one the
+            // browser's picker reads back. A misspelled name throws here, naming both places it
+            // looked, rather than starting a dashboard that quietly shows the official field.
+            if (scenarioName != null) {
+                backend.loadScenario(scenarioName);
+                System.out.println("[dashboard] scenario: " + scenarioName + "  ("
+                        + backend.scene().elements.size() + " game element(s))");
+            }
+
+            // Started before the socket advertises it. A robot with no camera gets no stream and
+            // no advertisement, and the panel says so.
+            CameraStreamInfo cameraStream = null;
+            if (backend.cameraFrames() != null) {
+                int cameraPort = Integer.parseInt(
+                        argument(args, "--camera-port", String.valueOf(DEFAULT_CAMERA_PORT)));
                 camera = new MjpegServer(host, cameraPort, CAMERA_PATH, CAMERA_FRAMES_PER_SECOND,
                         new CameraViewFrames(backend));
-            } catch (IOException | RuntimeException e) {
-                // A session that started from the builder gets another try on the next save, so
-                // the half-built one must not keep its clock running.
-                backend.close();
-                throw e;
+                camera.start();
+                cameraStream = new CameraStreamInfo(camera.url(), CameraViewFrames.width(),
+                        CameraViewFrames.height(), CAMERA_FRAMES_PER_SECOND);
+                System.out.println("[dashboard] camera: " + camera.url() + "  ("
+                        + CameraViewFrames.width() + "x" + CameraViewFrames.height() + " at "
+                        + (int) CAMERA_FRAMES_PER_SECOND + " fps)");
+            } else {
+                System.out.println("[dashboard] camera: none (" + robot.name()
+                        + " declares no webcam)");
             }
-            camera.start();
-            cameraStream = new CameraStreamInfo(camera.url(), CameraViewFrames.width(),
-                    CameraViewFrames.height(), CAMERA_FRAMES_PER_SECOND);
-            System.out.println("[dashboard] camera: " + camera.url() + "  ("
-                    + CameraViewFrames.width() + "x" + CameraViewFrames.height() + " at "
-                    + (int) CAMERA_FRAMES_PER_SECOND + " fps)");
-        } else {
-            System.out.println("[dashboard] camera: none (" + robot.name()
-                    + " declares no webcam)");
+            return new DashboardSession(backend, cameraStream, camera);
+        } catch (Exception | Error e) {
+            if (camera != null) {
+                camera.close();
+            }
+            backend.close();
+            throw e;
         }
-        return new DashboardSession(backend, cameraStream, camera);
     }
 
     private static SimulatedRobot select(List<SimulatedRobot> robots, String name) {

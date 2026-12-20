@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import example from '../../../TeamCode/robot-config/example.json';
+import example from './example-robot.fixture.json';
 import {
   PINPOINT_PODS,
   addDevice,
@@ -68,6 +68,28 @@ describe('the robot config model', () => {
 
     state = removeDevice(state, 'motor', flywheel.id);
     expect(toDocument(state).launchers).toBeUndefined();
+  });
+
+  it('keeps each launcher with its own motor through a rename that briefly duplicates a name', () => {
+    const two = {
+      ...example,
+      motors: { ...example.motors, left: example.motors.flywheel, right: example.motors.flywheel },
+      launchers: { left: { tag: 'L' }, right: { tag: 'R' } },
+    };
+    let state = fromDocument(two);
+    const left = devicesOf(state, 'motor').find((row) => row.name === 'left')!;
+    state = renameDevice(state, 'motor', left.id, 'right');
+    state = renameDevice(state, 'motor', left.id, 'right2');
+    expect(toDocument(state).launchers).toEqual({ right: { tag: 'R' }, right2: { tag: 'L' } });
+  });
+
+  it('writes a device named __proto__ as a key', () => {
+    let state = fromDocument(example);
+    const first = devicesOf(state, 'motor')[0];
+    state = renameDevice(state, 'motor', first.id, '__proto__');
+    const motors = toDocument(state).motors as object;
+    expect(Object.hasOwn(motors, '__proto__')).toBe(true);
+    expect(JSON.parse(JSON.stringify(toDocument(state))).motors).toHaveProperty(['__proto__']);
   });
 
   it('gives a sensor the geometry its new type needs when the type changes', () => {

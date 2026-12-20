@@ -2,7 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import example from '../../../TeamCode/robot-config/example.json';
+import example from './example-robot.fixture.json';
 import { ConfigBuilder, type ConfigBuilderProps } from './ConfigBuilder';
 
 /**
@@ -127,6 +127,33 @@ describe('the config builder', () => {
     const motors = [...section('motors').querySelectorAll<HTMLInputElement>('input[aria-label="motor name"]')];
     expect(motors.map((input) => input.value)).toEqual(['FL', 'FR', 'BL', 'BR', 'flywheel', 'motor1']);
     expect(host.textContent).not.toContain('unsaved');
+  });
+
+  it('holds save back until the named file has loaded, so a slow load is never overwritten', () => {
+    const p = props({ configName: 'example' });
+    show(p);
+    expect(buttonIn(host, 'save').disabled).toBe(true);
+    show({ ...p, loaded: { name: 'example', config: example } });
+    expect(buttonIn(host, 'save').disabled).toBe(false);
+  });
+
+  it('keeps unsaved edits when a reconnect loads the same file again', () => {
+    const p = props({ configName: 'example', loaded: { name: 'example', config: example } });
+    show(p);
+    click(buttonIn(section('motors'), '+ add motor'));
+    show({ ...p, loaded: { name: 'example', config: { ...example } } });
+    const motors = section('motors').querySelectorAll('input[aria-label="motor name"]');
+    expect(motors).toHaveLength(6);
+    expect(host.textContent).toContain('unsaved');
+  });
+
+  it('lets a number be typed starting with a minus sign', () => {
+    show(props({ configName: 'example', loaded: { name: 'example', config: example } }));
+    const rpm = section('motors').querySelector<HTMLInputElement>('input[aria-label="rpm"]')!;
+    type(rpm, '-');
+    expect(rpm.value).toBe('-');
+    type(rpm, '-3');
+    expect(rpm.value).toBe('-3');
   });
 
   it('holds save back while a device name is blank or taken, and says why', () => {

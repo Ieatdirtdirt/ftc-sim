@@ -53,9 +53,11 @@ export function App() {
   const inputCaption =
     describePads(hardware.pads) ?? (settings.keyboardGamepad ? KEYBOARD_HELP : KEYBOARD_OFF);
   const [selected, setSelected] = useState('');
-  const [route, navigate] = useRoute();
-  const view = route.view;
   const [configDirty, setConfigDirty] = useState(false);
+  const [route, navigate] = useRoute(
+    () => !configDirty || window.confirm('This robot config has unsaved changes. Discard them?'),
+  );
+  const view = route.view;
   const openConfig = useCallback(
     (configName: string | null) => navigate({ view: 'config', configName }),
     [navigate],
@@ -290,11 +292,30 @@ export function App() {
  * <p>Pushed onto history, so the back button walks the tabs a person visited. Read again on
  * {@code popstate}, so back and forward land where they say they do. The query string is kept,
  * because {@code ?probe} lives there.</p>
+ *
+ * <p>{@code mayLeave} is asked before back or forward changes the route; {@code beforeunload}
+ * does not fire for a same-document history move. Declined, the address bar is put back.</p>
  */
-export function useRoute(): [Route, (next: Route, options?: { replace?: boolean }) => void] {
+export function useRoute(
+  mayLeave: () => boolean = () => true,
+): [Route, (next: Route, options?: { replace?: boolean }) => void] {
   const [route, setRoute] = useState<Route>(() => parseRoute(window.location.pathname));
+  const current = useRef(route);
+  current.current = route;
+  const guard = useRef(mayLeave);
+  guard.current = mayLeave;
   useEffect(() => {
-    const follow = () => setRoute(parseRoute(window.location.pathname));
+    const follow = () => {
+      const next = parseRoute(window.location.pathname);
+      if (routePath(next) === routePath(current.current)) return;
+      if (!guard.current()) {
+        // The browser has already moved; push the page back. shortcut: adds a history entry
+        // rather than undoing the move, since popstate does not say which way it went.
+        window.history.pushState(null, '', routePath(current.current) + window.location.search);
+        return;
+      }
+      setRoute(next);
+    };
     window.addEventListener('popstate', follow);
     return () => window.removeEventListener('popstate', follow);
   }, []);

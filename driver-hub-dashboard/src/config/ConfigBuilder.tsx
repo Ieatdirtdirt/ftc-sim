@@ -90,12 +90,21 @@ export const ConfigBuilder = memo(function ConfigBuilder({
   // "someone typed", and typing a value back to what it was clears the mark.
   const [baseline, setBaseline] = useState<string>(() => JSON.stringify(toDocument(state)));
   const pendingSave = useRef<string | null>(null);
+  // The file whose document is on screen, null for a new robot. Until it matches the address bar
+  // the page still shows the default or the previous file, and saving that would overwrite the
+  // file being opened, so save waits.
+  const [shownName, setShownName] = useState<string | null>(null);
+  const loading = shownName !== configName;
+  const handledLoad = useRef<ConfigRecord | null>(null);
+  const seenError = useRef(error);
 
   const document = useMemo(() => toDocument(state), [state]);
   const serialised = useMemo(() => JSON.stringify(document), [document]);
   const dirty = serialised !== baseline;
   const issues = useMemo(() => problems(state, fileName), [state, fileName]);
 
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange]);
   // Leaving the tab is not leaving the page, so this only clears the mark when unmounting.
   useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
@@ -112,6 +121,7 @@ export const ConfigBuilder = memo(function ConfigBuilder({
     setState(fresh);
     setFileName('');
     setBaseline(JSON.stringify(toDocument(fresh)));
+    setShownName(null);
   }, [configName]);
 
   // A server waiting for its robot config only starts once that exact file is saved, so a new
@@ -125,20 +135,39 @@ export const ConfigBuilder = memo(function ConfigBuilder({
 
   // Adopt a loaded file, but only the one the address bar asked for. Another browser's load reply
   // never arrives here (replies go to the asker), but a slow reply for a file this page has since
-  // moved off would otherwise overwrite the one being edited.
+  // moved off would otherwise overwrite the one being edited. A reconnect asks again for the file
+  // already open; that reply must not throw away edits nobody chose to discard.
   useEffect(() => {
-    if (!loaded || loaded.name !== configName) return;
+    if (!loaded || loaded.name !== configName || handledLoad.current === loaded) return;
+    handledLoad.current = loaded;
+    if (loaded.name === shownName && dirtyRef.current) return;
     const next = fromDocument(loaded.config);
     setState(next);
     setFileName(loaded.name);
     setBaseline(JSON.stringify(toDocument(next)));
-  }, [loaded, configName]);
+    setShownName(loaded.name);
+  }, [loaded, configName, shownName]);
+
+  // A load that fails (no such file yet, or one that will not parse) leaves the previous document
+  // on screen; start a new robot under the requested name rather than offer that one for saving.
+  useEffect(() => {
+    if (error === seenError.current) return;
+    seenError.current = error;
+    if (!error || configName === null || shownName === configName) return;
+    const fresh = newRobot();
+    setState(fresh);
+    setFileName(configName);
+    setBaseline(JSON.stringify(toDocument(fresh)));
+    setShownName(configName);
+  }, [error, configName, shownName]);
 
   // A save landed: what was sent is now what is on disk.
   useEffect(() => {
     if (!saved || pendingSave.current === null) return;
     setBaseline(pendingSave.current);
     pendingSave.current = null;
+    // What is on screen is that file now; no need to wait for it to load back.
+    setShownName(saved.name);
     if (saved.name !== configName) onOpen(saved.name);
   }, [saved, configName, onOpen]);
 
@@ -194,9 +223,11 @@ export const ConfigBuilder = memo(function ConfigBuilder({
         <button
           style={button}
           onClick={save}
-          disabled={!connected || issues.length > 0}
+          disabled={!connected || loading || issues.length > 0}
           title={
-            issues.length > 0
+            loading
+              ? `loading ${configName}.json`
+              : issues.length > 0
               ? issues.join('\n')
               : 'Checked by the simulator\u2019s own loader, then written to robot-config/. ' +
                 'The next INIT of a robot that reads this file drives from it.'
@@ -261,7 +292,6 @@ export const ConfigBuilder = memo(function ConfigBuilder({
           title="motors"
           rows={devicesOf(state, 'motor')}
           setState={setState}
-          launchers={state.document.launchers}
         />
         <DeviceSection kind="servo" title="servos" rows={devicesOf(state, 'servo')} setState={setState} />
         <DeviceSection kind="sensor" title="sensors" rows={devicesOf(state, 'sensor')} setState={setState} />
@@ -291,13 +321,11 @@ function DeviceSection({
   title,
   rows,
   setState,
-  launchers,
 }: {
   kind: DeviceKind;
   title: string;
   rows: DeviceRow[];
   setState: SetState;
-  launchers?: unknown;
 }) {
   return (
     <section style={card} aria-label={title}>
@@ -314,12 +342,7 @@ function DeviceSection({
           kind={kind}
           row={row}
           setState={setState}
-          launcher={
-            kind === 'motor' &&
-            typeof launchers === 'object' &&
-            launchers !== null &&
-            row.name in launchers
-          }
+          launcher={row.launcher !== undefined}
         />
       ))}
     </section>
@@ -662,10 +685,13 @@ function NumberField({
   placeholder?: string;
 }) {
   const [text, setText] = useState(typeof value === 'number' ? String(value) : '');
+  // What this field last reported. A value equal to it came from the typing, so the text stays
+  // as typed: "-", "3." and "1e" are on their way to a number, not wrong.
+  const emitted = useRef<unknown>(value);
   useEffect(() => {
-    // Follow outside changes (a file loaded) without fighting the person typing "3." into "3".
-    if (typeof value === 'number' && Number(text) !== value) setText(String(value));
-    if (value === null || value === undefined) setText((t) => (t.trim() === '' ? t : ''));
+    if (value === emitted.current || (value === undefined && emitted.current === null)) return;
+    emitted.current = value;
+    setText(typeof value === 'number' ? String(value) : '');
   }, [value]);
   return (
     <label style={{ display: 'flex', alignItems: 'center', gap: 3, color: '#5f7a5f', fontSize: 11 }}>
@@ -678,7 +704,8 @@ function NumberField({
         onChange={(event) => {
           setText(event.target.value);
           const parsed = event.target.value.trim() === '' ? null : Number(event.target.value);
-          onChange(parsed === null || Number.isNaN(parsed) ? null : parsed);
+          emitted.current = parsed === null || Number.isNaN(parsed) ? null : parsed;
+          onChange(emitted.current as number | null);
         }}
         style={numberInput}
       />

@@ -25,6 +25,11 @@ export interface DeviceRow {
   id: number;
   name: string;
   fields: JsonObject;
+  /**
+   * A motor's launcher block. Kept on the row, not looked up by name, so a launcher belongs to
+   * its motor even while two rows briefly share a name during a rename.
+   */
+  launcher?: unknown;
 }
 
 export interface BuilderState {
@@ -92,38 +97,36 @@ export function fromDocument(raw: unknown): BuilderState {
   delete document.motors;
   delete document.servos;
   delete document.sensors;
+  const launchers = document.launchers;
+  delete document.launchers;
+  if (isObject(launchers)) {
+    for (const row of state.motors) {
+      if (Object.hasOwn(launchers, row.name)) row.launcher = launchers[row.name];
+    }
+  }
   return state;
 }
 
+// fromEntries, not assignment: a device named "__proto__" must be a key, not a prototype.
 function section(list: DeviceRow[]): JsonObject {
-  const out: JsonObject = {};
-  for (const row of list) out[row.name] = row.fields;
-  return out;
+  return Object.fromEntries(list.map((row) => [row.name, row.fields]));
 }
 
 /**
  * The rows written back as the file's document.
  *
  * <p>Launchers are keyed by the motor that spins them, and the loader refuses a launcher whose key
- * is not a motor. So one whose motor was deleted is dropped here, and a renamed motor's launcher
- * is renamed with it by {@link renameDevice}. Otherwise deleting a flywheel motor would turn into
+ * is not a motor. They ride on their motor's row, so one whose motor was deleted goes with it,
+ * and a renamed motor's launcher is written under the new name. Otherwise deleting a flywheel motor would turn into
  * a save error about a block the person never touched. Optional sections the robot has nothing
  * in are omitted, which is how the hand-written files say "none".</p>
  */
 export function toDocument(state: BuilderState): JsonObject {
-  const motorNames = new Set(state.motors.map((row) => row.name));
-  const blocks: JsonObject = {};
-  for (const [key, value] of Object.entries(state.document)) {
-    if (key === 'launchers') continue;
-    blocks[key] = value;
-  }
+  const blocks: JsonObject = { ...state.document };
   blocks.motors = section(state.motors);
-  const launchers = isObject(state.document.launchers) ? state.document.launchers : null;
-  if (launchers) {
-    const kept = Object.fromEntries(
-      Object.entries(launchers).filter(([motor]) => motorNames.has(motor)),
-    );
-    if (Object.keys(kept).length > 0) blocks.launchers = kept;
+  const launchers = state.motors.filter((row) => row.launcher !== undefined);
+  if (launchers.length > 0) {
+    blocks.launchers = Object.fromEntries(launchers.map((row) => [row.name, row.launcher]));
   }
   if (state.servos.length > 0) blocks.servos = section(state.servos);
   if (state.sensors.length > 0) blocks.sensors = section(state.sensors);
@@ -215,29 +218,18 @@ export function removeDevice(state: BuilderState, kind: DeviceKind, id: number):
   );
 }
 
-/** Renames a device, carrying a motor's launcher block along with it. */
+/** Renames a device. A motor's launcher rides on its row, so it follows. */
 export function renameDevice(
   state: BuilderState,
   kind: DeviceKind,
   id: number,
   name: string,
 ): BuilderState {
-  const list = devicesOf(state, kind);
-  const before = list.find((row) => row.id === id);
-  if (!before) return state;
-  let next = withDevices(
+  return withDevices(
     state,
     kind,
-    list.map((row) => (row.id === id ? { ...row, name } : row)),
+    devicesOf(state, kind).map((row) => (row.id === id ? { ...row, name } : row)),
   );
-  const launchers = state.document.launchers;
-  if (kind === 'motor' && isObject(launchers) && before.name in launchers && !(name in launchers)) {
-    const renamed = Object.fromEntries(
-      Object.entries(launchers).map(([motor, block]) => [motor === before.name ? name : motor, block]),
-    );
-    next = { ...next, document: { ...next.document, launchers: renamed } };
-  }
-  return next;
 }
 
 /** Sets one field of one device. */
